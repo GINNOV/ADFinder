@@ -2,7 +2,7 @@
 
 ADFinder does not carry or discover a prebuilt ADFlib. Its only dependency
 definition is the repository shared manifest at
-`Amiga/Tools/build-support/adflib/ADFlibDependency.cmake`. The same immutable
+`build-support/adflib/ADFlibDependency.cmake`. The same immutable
 version, commit, Git tree, archive, tree-manifest digest, transport digest,
 patch digest, and symlink policy feed send2adf.
 

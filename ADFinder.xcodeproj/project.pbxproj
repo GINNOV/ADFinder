@@ -219,12 +219,12 @@
 			files = (
 			);
 			inputPaths = (
-				"$(SRCROOT)/../build-support/adflib/build-for-xcode.sh",
-				"$(SRCROOT)/../build-support/adflib/ADFlibDependency.cmake",
-				"$(SRCROOT)/../build-support/adflib/stage_adflib.py",
-				"$(SRCROOT)/../build-support/adflib/patches/0001-cmake-disable-examples.patch",
+				"$(SRCROOT)/build-support/adflib/build-for-xcode.sh",
+				"$(SRCROOT)/build-support/adflib/ADFlibDependency.cmake",
+				"$(SRCROOT)/build-support/adflib/stage_adflib.py",
+				"$(SRCROOT)/build-support/adflib/patches/0001-cmake-disable-examples.patch",
 				"$(ADFLIB_VERIFIED_SOURCE_ROOT)",
-				"$(SRCROOT)/../../../LICENSE",
+				"$(SRCROOT)/LICENSE",
 				"$(SRCROOT)/THIRD_PARTY_NOTICES.md",
 			);
 			name = "Build verified ADFlib";
@@ -247,7 +247,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/bash;
-			shellScript = "set -euo pipefail\narch=\"$ARCHS\"\n\"$SRCROOT/../build-support/adflib/build-for-xcode.sh\" \"$ADFLIB_VERIFIED_SOURCE_ROOT\" \"$BUILD_DIR\" \"$CONFIGURATION\" \"$arch\"\nresources=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$resources/ADFlib-source-notices\"\ncp \"$ADFLIB_BUILD_ROOT/adflib-provenance.json\" \"$resources/adflib-provenance.json\"\ncp \"$SRCROOT/../../../LICENSE\" \"$resources/LICENSE-MIT.txt\"\ncp \"$ADFLIB_VERIFIED_SOURCE_ROOT/COPYING-GPL2\" \"$resources/GPL-2.0.txt\"\ncp \"$ADFLIB_VERIFIED_SOURCE_ROOT/COPYING\" \"$resources/ADFlib-COPYING\"\ncp \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$resources/THIRD_PARTY_NOTICES.md\"\ncp \"$ADFLIB_VERIFIED_SOURCE_ROOT/src/adflib.c\" \"$ADFLIB_VERIFIED_SOURCE_ROOT/src/adf_version.h\" \"$ADFLIB_VERIFIED_SOURCE_ROOT/src/adf_limits.h\" \"$resources/ADFlib-source-notices/\"\n";
+			shellScript = "set -euo pipefail\narch=\"$ARCHS\"\n\"$SRCROOT/build-support/adflib/build-for-xcode.sh\" \"$ADFLIB_VERIFIED_SOURCE_ROOT\" \"$BUILD_DIR\" \"$CONFIGURATION\" \"$arch\"\nresources=\"$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH\"\nmkdir -p \"$resources/ADFlib-source-notices\"\ncp \"$ADFLIB_BUILD_ROOT/adflib-provenance.json\" \"$resources/adflib-provenance.json\"\ncp \"$SRCROOT/LICENSE\" \"$resources/LICENSE-MIT.txt\"\ncp \"$ADFLIB_VERIFIED_SOURCE_ROOT/COPYING-GPL2\" \"$resources/GPL-2.0.txt\"\ncp \"$ADFLIB_VERIFIED_SOURCE_ROOT/COPYING\" \"$resources/ADFlib-COPYING\"\ncp \"$SRCROOT/THIRD_PARTY_NOTICES.md\" \"$resources/THIRD_PARTY_NOTICES.md\"\ncp \"$ADFLIB_VERIFIED_SOURCE_ROOT/src/adflib.c\" \"$ADFLIB_VERIFIED_SOURCE_ROOT/src/adf_version.h\" \"$ADFLIB_VERIFIED_SOURCE_ROOT/src/adf_limits.h\" \"$resources/ADFlib-source-notices/\"\n";
 		};
 /* End PBXShellScriptBuildPhase section */
 

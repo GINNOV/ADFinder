@@ -27,9 +27,9 @@ done
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd -P)"
 ADFinder_ROOT="$(cd "$SCRIPT_DIR/.." && pwd -P)"
-REPO_ROOT="$(cd "$ADFinder_ROOT/../../.." && pwd -P)"
+REPO_ROOT="$ADFinder_ROOT"
 PROJECT_PATH="${PROJECT_PATH:-$ADFinder_ROOT/ADFinder.xcodeproj}"
-OUTPUT_PATH="${OUTPUT_PATH:-$ADFinder_ROOT/../releases}"
+OUTPUT_PATH="${OUTPUT_PATH:-$ADFinder_ROOT/.artifacts/releases}"
 SOURCE_ROOT="${ADFLIB_VERIFIED_SOURCE_ROOT:?ADFLIB_VERIFIED_SOURCE_ROOT is required}"
 ARCHITECTURE="$(uname -m)"
 LOCKFILE="$ADFinder_ROOT/ADFinder.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
@@ -68,10 +68,10 @@ test -f "$PROVENANCE" || { echo "adflib_provenance_missing" >&2; exit 2; }
 
 if [[ "$INCLUDE_SOURCE" -eq 1 ]]; then
     SOURCE_STAGE="$BUILD_ROOT/corresponding-source"
-    mkdir -p "$SOURCE_STAGE/Amiga/Tools" "$SOURCE_STAGE/third-party" "$SOURCE_STAGE/offline-swiftpm"
-    cp -R "$ADFinder_ROOT" "$SOURCE_STAGE/Amiga/Tools/ADFinder"
+    mkdir -p "$SOURCE_STAGE/ADFinder" "$SOURCE_STAGE/third-party" "$SOURCE_STAGE/offline-swiftpm"
+    tar -C "$ADFinder_ROOT" --exclude='.git' --exclude='.artifacts' --exclude='dist' -cf - . | tar -C "$SOURCE_STAGE/ADFinder" -xf -
     cp -R "$SOURCE_ROOT" "$SOURCE_STAGE/third-party/ADFlib"
-    cp "$REPO_ROOT/Amiga/Tools/build-support/adflib/ADFlibDependency.cmake" "$SOURCE_STAGE/"
+    cp "$REPO_ROOT/build-support/adflib/ADFlibDependency.cmake" "$SOURCE_STAGE/"
     cp -R "$SOURCE_PACKAGES" "$SOURCE_STAGE/offline-swiftpm/SourcePackages"
     cp "$LOCKFILE" "$SOURCE_STAGE/offline-swiftpm/Package.resolved"
     COPYFILE_DISABLE=1 tar -czf "$APP_PATH/Contents/Resources/ADFinder-corresponding-source.tar.gz" -C "$SOURCE_STAGE" .

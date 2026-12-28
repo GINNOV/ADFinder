@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
 	<key>SUFeedURL</key>
-	<string>https://raw.githubusercontent.com/GINNOV/littlethings/master/Amiga/Tools/releases/appcast-adfinder.xml</string>
+	<string>https://raw.githubusercontent.com/GINNOV/ADFinder/master/appcast.xml</string>
 	<key>SUPublicEDKey</key>
 	<string>3xsOOrcTKscID6fgEJL+0iiGJpUJWd9vcSJkdr5KO4U=</string>
 	<key>SUEnableInstallerLauncherService</key>

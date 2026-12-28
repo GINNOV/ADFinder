@@ -17,14 +17,14 @@ version is claimed until compliant bytes exist.
 ## Dependency and local build
 
 ADFinder and send2adf consume the same immutable manifest at
-`Amiga/Tools/build-support/adflib/ADFlibDependency.cmake`. ADFinder's build phase
+`build-support/adflib/ADFlibDependency.cmake`. ADFinder's build phase
 derives an architecture-qualified private static library from the verified
 source root and embeds byte-for-byte identity, transport, and provenance
 records. The project contains no vendored headers, archive, system-prefix
 fallback, or second ADFlib version.
 
 Before Xcode, stage the manifest identity with
-`stage_adflib.py --connected --artifacts <absolute-cache> --print-source-root`
+`build-support/adflib/stage_adflib.py --connected --artifacts <absolute-cache> --print-source-root`
 and resolve the pinned Sparkle closure with
 `distribution/resolve_swift_packages.py --project ADFinder.xcodeproj
 --artifacts <absolute-cache> --print-source-packages-path`. Pass those returned
@@ -40,7 +40,7 @@ See [the shared dependency guide](distribution/docs/build_adflib.md).
 
 <!-- documented-command -->
 ```bash
-python3 Amiga/Tools/ADFinder/distribution/resolve_swift_packages.py --help
+python3 distribution/resolve_swift_packages.py --help
 ```
 
 ## Distribution
@@ -70,4 +70,4 @@ source material is incomplete.
 - [Release history](CHANGELOG.md)
 - [Product page](https://ginnov.github.io/littlethings/amiga/index.html)
 - [Screenshots](https://ginnov.github.io/littlethings/amiga/adfinder_learnmore.html)
-- [Source repository](https://github.com/GINNOV/littlethings/tree/master/Amiga/Tools/ADFinder)
+- [Source repository](https://github.com/GINNOV/ADFinder)

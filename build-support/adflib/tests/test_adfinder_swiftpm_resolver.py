@@ -11,10 +11,10 @@ import unittest
 from pathlib import Path
 
 
-REPOSITORY_ROOT = Path(__file__).resolve().parents[5]
-RESOLVER = REPOSITORY_ROOT / "Amiga/Tools/ADFinder/distribution/resolve_swift_packages.py"
+REPOSITORY_ROOT = Path(__file__).resolve().parents[3]
+RESOLVER = REPOSITORY_ROOT / "distribution/resolve_swift_packages.py"
 LOCKFILE = REPOSITORY_ROOT / (
-    "Amiga/Tools/ADFinder/ADFinder.xcodeproj/project.xcworkspace/"
+    "ADFinder.xcodeproj/project.xcworkspace/"
     "xcshareddata/swiftpm/Package.resolved"
 )
 
