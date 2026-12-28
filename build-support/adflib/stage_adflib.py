@@ -330,7 +330,11 @@ def download(url: str, destination: Path, redirect: RedirectContract | None = No
     opener = urllib.request.build_opener(NoRedirectHandler())
 
     def request_once(request_url: str):
-        request = urllib.request.Request(request_url, headers={"User-Agent": "adfinder-adflib-stager/1"})
+        headers = {"User-Agent": "adfinder-adflib-stager/1"}
+        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+        if token and request_url.startswith("https://api.github.com/"):
+            headers["Authorization"] = f"Bearer {token}"
+        request = urllib.request.Request(request_url, headers=headers)
         return opener.open(request, timeout=60)
 
     try:
