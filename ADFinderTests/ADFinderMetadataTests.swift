@@ -30,4 +30,15 @@ struct ADFinderMetadataTests {
         #expect(adf["UTTypeConformsTo"] as? [String] == ["public.data", "public.archive"])
         #expect(hdf["UTTypeConformsTo"] as? [String] == ["public.data", "public.archive"])
     }
+
+    @Test("Sparkle updater configuration is embedded in Info.plist")
+    func sparkleUpdaterMetadataIsConfigured() throws {
+        // Given
+        let info = try #require(Bundle.main.infoDictionary)
+
+        // Then
+        #expect(info["SUFeedURL"] as? String == "https://raw.githubusercontent.com/GINNOV/ADFinder/master/appcast.xml")
+        #expect(info["SUPublicEDKey"] as? String == "3xsOOrcTKscID6fgEJL+0iiGJpUJWd9vcSJkdr5KO4U=")
+        #expect(info["SUEnableInstallerLauncherService"] as? Bool == true)
+    }
 }

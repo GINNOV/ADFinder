@@ -18,7 +18,7 @@ struct ADFinderApp: App {
     @State private var recentFilesService = RecentFilesService()
     @State private var logStore = LogStore.shared
 
-    private let updaterController = UpdaterController()
+    @StateObject private var updaterController = UpdaterController()
 
     @Environment(\.openWindow) internal var openWindow
     @FocusedValue(\.openDiskAction) private var openDiskAction
@@ -52,11 +52,9 @@ struct ADFinderApp: App {
                 Button("About ADFinder") {
                     openWindow(id: "about-window")
                 }
-
-                Button("Check for Updates...") {
-                    updaterController.checkForUpdates()
-                }
             }
+
+            UpdaterCommands(updaterController: updaterController)
 
             CommandGroup(after: .appInfo) {
                 Button("What's new...") {

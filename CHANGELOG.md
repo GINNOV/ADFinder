@@ -2,6 +2,15 @@
 
 All notable changes to ADFinder are documented here.
 
+## 1.2.7 — 2026-12-28
+
+- Unified Sparkle update checking with the other Amiga tools (`@MainActor`
+  `UpdaterController` with live `canCheckForUpdates` state and dedicated
+  `UpdaterCommands` menu integration).
+- Published signed Sparkle `appcast.xml` update enclosures for Apple silicon
+  (`arm64`) and Intel (`x86_64`).
+- Added Sparkle `Info.plist` metadata verification to `ADFinderTests`.
+
 ## 1.2.6 — 2026-12-28
 
 - Hardened C/ADFlib boot-block and root-block parsers with buffer bounds and
