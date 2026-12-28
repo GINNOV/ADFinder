@@ -28,6 +28,7 @@ struct DiskInfoView: View {
             Text("Disk Information").font(.headline).padding(.bottom, 4)
             
             infoRow(label: "FS Type:", value: adfService.filesystemType)
+            infoRow(label: "Access:", value: adfService.isReadOnly ? "Read-Only" : "Read-Write")
             infoRow(label: "Bootable:", value: adfService.isBootable ? "YES" : "NO")
             infoRow(label: "Boot Block:", value: adfService.bootBlockType.description)
             infoRow(label: "Created:", value: adfService.creationDateString)

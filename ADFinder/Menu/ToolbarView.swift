@@ -27,6 +27,7 @@ struct DetailToolbar: ToolbarContent {
         let setPermissions: () -> Void
         let viewContent: () -> Void
         let viewAsText: () -> Void
+        let quickLook: () -> Void
         let export: () -> Void
         let rename: () -> Void
         let delete: () -> Void

@@ -11,25 +11,21 @@ struct BlockInspectorView: View {
     let diskName: String
     let bootBlock: AdfBootBlock?
     let rootBlock: AdfRootBlock?
-    let geometry: (cylinders: Int, heads: Int, sectors: Int)
+    let geometry: DiskGeometry
 
     var body: some View {
-        
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                // Header for the entire inspector pane
                 Text(diskName)
                     .font(.title2.bold())
                     .padding(.bottom, 5)
 
-                // Geometry Section
                 InspectorSection(header: "Geometry & Status") {
                     InfoRow(label: "Cylinders", value: "\(geometry.cylinders)")
                     InfoRow(label: "Heads", value: "\(geometry.heads)")
                     InfoRow(label: "Sectors", value: "\(geometry.sectors)")
                 }
 
-                // Boot Block Section
                 InspectorSection(header: "Boot Block (Sectors 0 & 1)") {
                     if let boot = bootBlock {
                         InfoRow(label: "Disk Type", value: formatDosType(boot.dosType))
@@ -39,18 +35,14 @@ struct BlockInspectorView: View {
                         ErrorRow(message: "Could not be read or is invalid.")
                     }
                 }
-                
-                // Root Block Section
+
                 InspectorSection(header: "Root Block (Sector \(bootBlock?.rootBlock ?? 0))") {
                     if let root = rootBlock {
-                        InfoRow(label: "Volume Name", value: withUnsafePointer(to: root.diskName) { ptr in
-                            String(cString: UnsafeRawPointer(ptr).assumingMemoryBound(to: CChar.self))
-                        })
-                        InfoRow(label: "Creation Date", value: formatDate(days: root.cDays, mins: root.cMins, ticks: root.cTicks))
+                        InfoRow(label: "Volume Name", value: AmigaDateFormatting.extractDiskName(from: root))
+                        InfoRow(label: "Creation Date", value: AmigaDateFormatting.formatRootCreationDate(root))
                         InfoRow(label: "Access Days", value: "\(root.days)")
                         InfoRow(label: "Access Mins", value: "\(root.mins)")
                         InfoRow(label: "Access Ticks", value: "\(root.ticks)")
-
                     } else {
                         ErrorRow(message: "Could not be read or is invalid.")
                     }
@@ -60,47 +52,20 @@ struct BlockInspectorView: View {
             .padding()
         }
     }
-    
+
     private func formatDosType(_ dosType: (CChar, CChar, CChar, CChar)) -> String {
         let bytes = [dosType.0, dosType.1, dosType.2, 0]
-        let fsType = dosType.3
+        let flags = UInt8(bitPattern: dosType.3)
         let typeString = String(cString: bytes.map { UInt8(bitPattern: $0) })
-        
-        var suffix = ""
-        if (UInt8(bitPattern: fsType) & FS_TYPE_FFS_SWIFT) != 0 {
-            suffix = "FFS"
-        } else {
-            suffix = "OFS"
-        }
-        
+        let suffix = ADFService.describeDosFlags(flags)
         return "\(typeString) (\(suffix))"
-    }
-    
-    private func formatDate(days: Int32, mins: Int32, ticks: Int32) -> String {
-        var components = DateComponents()
-        components.year = 1978
-        components.month = 1
-        components.day = 1
-        
-        guard let amigaEpoch = Calendar.current.date(from: components) else {
-            return "Date Calc Error"
-        }
-        
-        var totalSeconds = TimeInterval(days * 24 * 60 * 60)
-        totalSeconds += TimeInterval(mins * 60)
-        totalSeconds += TimeInterval(ticks) / 50.0
-        let creationDate = amigaEpoch.addingTimeInterval(totalSeconds)
-        
-        let dateFormatter = DateFormatter()
-        dateFormatter.dateFormat = "dd-MMM-yy HH:mm:ss"
-        return dateFormatter.string(from: creationDate)
     }
 }
 
 private struct InspectorSection<Content: View>: View {
     let header: String
     @ViewBuilder let content: Content
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(header)
@@ -120,14 +85,14 @@ private struct InspectorSection<Content: View>: View {
 private struct InfoRow: View {
     let label: String
     let value: String
-    
+
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(label + ":")
                 .font(.system(size: 12, weight: .bold, design: .monospaced))
                 .foregroundColor(.secondary)
                 .frame(width: 120, alignment: .trailing)
-            
+
             Text(value)
                 .font(.system(size: 12, design: .monospaced))
                 .foregroundColor(.primary)
@@ -137,7 +102,7 @@ private struct InfoRow: View {
 
 private struct ErrorRow: View {
     let message: String
-    
+
     var body: some View {
         HStack {
             Image(systemName: "xmark.octagon.fill")

@@ -10,196 +10,199 @@ import SwiftUI
 struct FileHexView: View {
     let fileName: String
     let data: Data
-    
+
+    @Environment(\.dismiss) private var dismiss
     @State private var selectedByteIndex: Int?
-    @State private var showExportMessage: Bool = false
-    @State private var messageOpacity: Double = 1.0
+    @State private var exportStatusMessage: String?
+    @State private var exportStatusIsError: Bool = false
 
-    private struct HexLine: Identifiable {
-        let id = UUID()
-        let offset: String
-        let hex: [String]
-        let ascii: [String]
-        let byteIndices: [Int] // Indices of bytes in the data
-    }
-    
-    private var lines: [HexLine] {
-        var result: [HexLine] = []
-        let bytesPerRow = 16
-        for i in stride(from: 0, to: data.count, by: bytesPerRow) {
-            let chunk = data[i..<min(i + bytesPerRow, data.count)]
-            let offsetStr = String(format: "%08x", i)
-            let hexValues = chunk.map { String(format: "%02hhx", $0) }
-            let asciiValues = chunk.map { byteToAscii($0) }
-            let indices = Array(i..<min(i + bytesPerRow, data.count))
-            result.append(HexLine(offset: offsetStr, hex: hexValues, ascii: asciiValues, byteIndices: indices))
-        }
-        return result
-    }
+    private let bytesPerRow = 16
 
-    private func byteToAscii(_ byte: UInt8) -> String {
-        if byte >= 32 && byte <= 126 {
-            return String(UnicodeScalar(byte))
-        } else {
-            return "."
-        }
+    private var rowCount: Int {
+        guard !data.isEmpty else { return 0 }
+        return (data.count + bytesPerRow - 1) / bytesPerRow
     }
 
     var body: some View {
         VStack(alignment: .leading) {
-            Text("Content of \(fileName)")
-                .font(.headline)
-                .padding(.bottom, 8)
+            HStack {
+                Text("Content of \(fileName)")
+                    .font(.headline)
+                Spacer()
+                Text("\(data.count) bytes")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .padding(.bottom, 8)
 
             // Header for columns
             HStack(alignment: .top, spacing: 8) {
                 Text("Offset")
                     .font(.system(.caption, design: .monospaced))
                     .foregroundColor(.gray)
-                    .frame(width: 60, alignment: .leading)
+                    .frame(width: 64, alignment: .leading)
 
                 Text("Hex Data")
                     .font(.system(.caption, design: .monospaced))
-                    .frame(width: 300, alignment: .leading)
+                    .frame(width: 310, alignment: .leading)
 
                 Text("ASCII")
                     .font(.system(.caption, design: .monospaced))
                     .foregroundColor(.cyan)
-                    .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading) // Reordered: minWidth before maxWidth
+                    .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
             }
             .padding(.bottom, 4)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
-                    ForEach(lines) { line in
-                        HStack(alignment: .top, spacing: 8) {
-                            // Offset column
-                            Text(line.offset)
-                                .font(.system(.caption, design: .monospaced))
-                                .foregroundColor(.gray)
-                                .frame(width: 60, alignment: .leading)
-                            
-                            // Hex column
-                            HStack(spacing: 4) {
-                                ForEach(Array(line.hex.enumerated()), id: \.offset) { (index, hex) in
-                                    Text(hex)
-                                        .font(.system(.caption, design: .monospaced))
-                                        .padding(.horizontal, 1)
-                                        .background(
-                                            selectedByteIndex == line.byteIndices[index]
-                                                ? Color.blue.opacity(0.3)
-                                                : Color.clear
-                                        )
-                                        .onTapGesture {
-                                            selectedByteIndex = line.byteIndices[index]
-                                        }
-                                }
-                            }
-                            .frame(width: 300, alignment: .leading)
-                            
-                            // ASCII column
-                            HStack(spacing: 0) {
-                                ForEach(Array(line.ascii.enumerated()), id: \.offset) { (index, ascii) in
-                                    Text(ascii)
-                                        .font(.system(.caption, design: .monospaced))
-                                        .foregroundColor(.cyan)
-                                        .background(
-                                            selectedByteIndex == line.byteIndices[index]
-                                                ? Color.blue.opacity(0.3)
-                                                : Color.clear
-                                        )
-                                        .onTapGesture {
-                                            selectedByteIndex = line.byteIndices[index]
-                                        }
-                                }
-                            }
-                            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading) // Reordered: minWidth before maxWidth
+            if data.isEmpty {
+                Text("(Empty file — 0 bytes)")
+                    .font(.system(.caption, design: .monospaced))
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 2) {
+                        ForEach(0..<rowCount, id: \.self) { rowIndex in
+                            HexRowView(
+                                data: data,
+                                rowOffset: rowIndex * bytesPerRow,
+                                bytesPerRow: bytesPerRow,
+                                selectedByteIndex: $selectedByteIndex
+                            )
                         }
                     }
                 }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
 
-            VStack(spacing: 8) {
+            VStack(spacing: 6) {
                 HStack {
-                    Text("ESC to close.")
-                        .font(.caption)
-                        .foregroundColor(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    
-                    Button(action: exportHexContent) {
-                        Text("EXPORT")
-                            .font(.caption)
-                            .foregroundColor(.white)
-                            .padding(.vertical, 4)
-                            .padding(.horizontal, 8)
-                            .background(Capsule().fill(Color.blue))
+                    Button("Close") {
+                        dismiss()
                     }
-                    .buttonStyle(PlainButtonStyle())
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .keyboardShortcut(.cancelAction)
+
+                    Spacer()
+
+                    Button("Export Hex Dump", action: exportHexContent)
                 }
                 .padding(.top, 8)
 
-                // Export message with fade-out animation
-                if showExportMessage {
-                    Text("File exported to Downloads folder")
+                if let status = exportStatusMessage {
+                    Text(status)
                         .font(.caption)
-                        .foregroundColor(.gray)
+                        .foregroundColor(exportStatusIsError ? .red : .secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
-                        .opacity(messageOpacity)
-                        .animation(.easeOut(duration: 0.5), value: messageOpacity)
                 }
             }
         }
-        .padding(8)
-        .frame(minWidth: 540, minHeight: 400)
+        .padding(12)
+        .frame(minWidth: 560, minHeight: 420)
     }
 
-    // Function to export the hex content to a .txt file in the Downloads folder
     func exportHexContent() {
-        // Format the content as a string
-        var content = "Hex dump of \(fileName):\n\n"
-        content += "Offset    Hex Data                                      ASCII\n"
-        content += String(repeating: "-", count: 60) + "\n"
-        
-        for line in lines {
-            let hexString = line.hex.joined(separator: " ")
-            // Pad hex string to ensure consistent length (16 bytes = 47 characters with spaces)
-            let paddedHex = hexString.padding(toLength: 47, withPad: " ", startingAt: 0)
-            let asciiString = line.ascii.joined()
-            content += "\(line.offset)  \(paddedHex)  \(asciiString)\n"
-        }
-        
-        // Write to a .txt file in the Downloads folder
-        let fileNameWithoutExtension = fileName.components(separatedBy: ".").first ?? fileName
-        let exportFileName = "\(fileNameWithoutExtension)_hex.txt"
-        
-        // Get the Downloads directory
-        guard let downloadsURL = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first else {
-            print("Failed to locate Downloads directory")
-            return
-        }
-        
-        let fileURL = downloadsURL.appendingPathComponent(exportFileName)
-        
+        let baseName = (fileName as NSString).deletingPathExtension
+        let effectiveBase = baseName.isEmpty ? fileName : baseName
+        let rawExportName = "\(effectiveBase)_hex.txt"
+
         do {
-            try content.write(to: fileURL, atomically: true, encoding: .utf8)
-            print("Exported hex content to \(fileURL.path)")
-            
-            // Show export message and trigger fade-out
-            showExportMessage = true
-            messageOpacity = 1.0 // Reset opacity
-            DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
-                withAnimation {
-                    messageOpacity = 0
+            let outputURL = try DownloadLocationHelper.withDownloadDirectory { downloadDir -> URL in
+                guard let destination = PathSafety.sanitizedChildURL(
+                    in: downloadDir,
+                    fileName: rawExportName,
+                    fallback: "file_hex.txt"
+                ) else {
+                    throw NSError(
+                        domain: "ADFinderHexExport",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Invalid export filename."]
+                    )
                 }
-                // Hide the message after fade-out
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                    showExportMessage = false
+
+                var content = "Hex dump of \(fileName):\n\n"
+                content += "Offset    Hex Data                                      ASCII\n"
+                content += String(repeating: "-", count: 76) + "\n"
+                content.reserveCapacity(data.count * 5)
+
+                data.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                    var offset = 0
+                    while offset < raw.count {
+                        let count = min(bytesPerRow, raw.count - offset)
+                        content += String(format: "%08x  ", offset)
+                        var hexParts: [String] = []
+                        hexParts.reserveCapacity(count)
+                        var ascii = ""
+                        ascii.reserveCapacity(count)
+                        for j in 0..<count {
+                            let byte = base[offset + j]
+                            hexParts.append(String(format: "%02x", byte))
+                            ascii.append((byte >= 32 && byte <= 126) ? Character(UnicodeScalar(byte)) : ".")
+                        }
+                        let paddedHex = hexParts.joined(separator: " ").padding(toLength: 47, withPad: " ", startingAt: 0)
+                        content += "\(paddedHex)  \(ascii)\n"
+                        offset += count
+                    }
+                }
+
+                try content.write(to: destination, atomically: true, encoding: .utf8)
+                return destination
+            }
+
+            exportStatusIsError = false
+            exportStatusMessage = "Exported to \(outputURL.path)"
+            LogStore.shared.add(message: "FileHexView: Exported hex dump to \(outputURL.path)")
+        } catch {
+            exportStatusIsError = true
+            exportStatusMessage = "Export failed: \(error.localizedDescription)"
+            LogStore.shared.add(message: "FileHexView: Failed to export hex dump: \(error.localizedDescription)")
+        }
+    }
+}
+
+private struct HexRowView: View {
+    let data: Data
+    let rowOffset: Int
+    let bytesPerRow: Int
+    @Binding var selectedByteIndex: Int?
+
+    private var rowEnd: Int {
+        min(rowOffset + bytesPerRow, data.count)
+    }
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(String(format: "%08x", rowOffset))
+                .font(.system(.caption, design: .monospaced))
+                .foregroundColor(.gray)
+                .frame(width: 64, alignment: .leading)
+
+            HStack(spacing: 4) {
+                ForEach(rowOffset..<rowEnd, id: \.self) { byteIndex in
+                    Text(String(format: "%02x", data[byteIndex]))
+                        .font(.system(.caption, design: .monospaced))
+                        .padding(.horizontal, 1)
+                        .background(selectedByteIndex == byteIndex ? Color.blue.opacity(0.3) : Color.clear)
+                        .onTapGesture {
+                            selectedByteIndex = byteIndex
+                        }
                 }
             }
-        } catch {
-            print("Failed to export hex content to Downloads: \(error.localizedDescription)")
+            .frame(width: 310, alignment: .leading)
+
+            HStack(spacing: 0) {
+                ForEach(rowOffset..<rowEnd, id: \.self) { byteIndex in
+                    let byte = data[byteIndex]
+                    let ascii = (byte >= 32 && byte <= 126) ? String(UnicodeScalar(byte)) : "."
+                    Text(ascii)
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundColor(.cyan)
+                        .background(selectedByteIndex == byteIndex ? Color.blue.opacity(0.3) : Color.clear)
+                        .onTapGesture {
+                            selectedByteIndex = byteIndex
+                        }
+                }
+            }
+            .frame(minWidth: 140, maxWidth: .infinity, alignment: .leading)
         }
     }
 }

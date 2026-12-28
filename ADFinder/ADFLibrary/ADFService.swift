@@ -12,23 +12,83 @@ import SwiftUI
 func swift_log_bridge(msg: UnsafePointer<CChar>?) {
     guard let msg = msg else { return }
     let logMessage = String(cString: msg)
-    
+
     Task {
         await LogStore.shared.add(message: "[ADFLib C-Log]: \(logMessage)")
     }
 }
 
+/// Process-wide serialization lock for all C ADFlib calls (ADFlib keeps process-global `adfEnv` state)
+/// and shared off-main serial queue for heavy disk I/O.
+enum ADFLibSync {
+    static let lock = NSRecursiveLock()
+    static let ioQueue = DispatchQueue(label: "com.theblifemovement.ADFinder.adflib.io", qos: .userInitiated)
+
+    static func withLock<T>(_ body: () throws -> T) rethrows -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
+    static func runOffMain<T: Sendable>(_ work: @escaping @Sendable () -> T) async -> T {
+        await withCheckedContinuation { continuation in
+            ioQueue.async {
+                let result = work()
+                continuation.resume(returning: result)
+            }
+        }
+    }
+}
+
+/// Thread-safe box holding the native ADFlib device/volume pointers so background I/O tasks can
+/// safely verify mount state under `ADFLibSync.lock` without touching `@MainActor` properties.
+final class ADFVolumeBox: @unchecked Sendable {
+    var device: UnsafeMutablePointer<AdfDevice>?
+    var volume: UnsafeMutablePointer<AdfVolume>?
+    var isReadOnly: Bool = false
+
+    func closeLocked() {
+        if let vol = volume {
+            adfVolUnMount(vol)
+            volume = nil
+        }
+        if let dev = device {
+            adfDevUnMount(dev)
+            adfDevClose(dev)
+            device = nil
+        }
+        isReadOnly = false
+    }
+
+    deinit {
+        ADFLibSync.withLock {
+            closeLocked()
+        }
+    }
+}
 
 @Observable
 @MainActor
 class ADFService {
-    nonisolated(unsafe) internal var adfDevice: UnsafeMutablePointer<AdfDevice>?
-    nonisolated(unsafe) internal var adfVolume: UnsafeMutablePointer<AdfVolume>?
+    @ObservationIgnored internal let volumeBox = ADFVolumeBox()
+    @ObservationIgnored nonisolated(unsafe) private var accessedSecurityScopedURL: URL?
+
+    internal var adfDevice: UnsafeMutablePointer<AdfDevice>? {
+        get { volumeBox.device }
+        set { volumeBox.device = newValue }
+    }
+
+    internal var adfVolume: UnsafeMutablePointer<AdfVolume>? {
+        get { volumeBox.volume }
+        set { volumeBox.volume = newValue }
+    }
+
     private(set) var isADFlibAvailable = false
-    
+    private(set) var isReadOnly = false
+
     var currentVolumeName: String?
     var currentPath: [String] = []
-    
+
     var filesystemType: String = "N/A"
     var isBootable: Bool = false
     var volumeLabel: String = "N/A"
@@ -38,74 +98,63 @@ class ADFService {
     var freeSizeString: String = "N/A"
     var percentFullString: String = "N/A"
     var bootBlockType: String = "N/A"
-    
-    
+
     enum ImageKind { case adf, hdf }
     @ObservationIgnored var currentImageKind: ImageKind = .adf
-    
-    internal let kick13BootBlock: Data = Data([
-        0x44, 0x4F, 0x53, 0x00, 0xDF, 0x10, 0x1A, 0x2A, 0x00, 0x00, 0x03, 0x70, 0x43, 0xFA, 0x00, 0x18,
-        0x4E, 0xAE, 0xFF, 0xA0, 0x4A, 0x80, 0x67, 0x0A, 0x20, 0x40, 0x20, 0x68, 0x00, 0x16, 0x70, 0x00,
-        0x4E, 0x75, 0x70, 0xFF, 0x60, 0xFA, 0x64, 0x6F, 0x73, 0x2E, 0x6C, 0x69, 0x62, 0x72, 0x61, 0x72,
-        0x79, 0x00
-    ] + Data(repeating: 0, count: 1024 - 40))
-    
-    internal let kick20BootBlock: Data = Data([
-        0x44, 0x4F, 0x53, 0x01, 0x43, 0x1A, 0x4A, 0x2A, 0x00, 0x00, 0x03, 0x70, 0x43, 0xFA, 0x00, 0x18,
-        0x4E, 0xAE, 0xFF, 0xA0, 0x4A, 0x80, 0x67, 0x0A, 0x20, 0x40, 0x20, 0x68, 0x00, 0x16, 0x70, 0x00,
-        0x4E, 0x75, 0x70, 0xFF, 0x60, 0xFA, 0x64, 0x6F, 0x73, 0x2E, 0x6C, 0x69, 0x62, 0x72, 0x61, 0x72,
-        0x79, 0x00
-    ] + Data(repeating: 0, count: 1024 - 40))
-    
-    internal let scaBootBlock: Data = Data([
-        0x44, 0x4f, 0x53, 0x06, 0x57, 0x02, 0x24, 0x4a, 0x00, 0x00, 0x03, 0x70, 0x43, 0xfa, 0x00, 0x18,
-        0x4e, 0xae, 0xff, 0xa0, 0x4a, 0x80, 0x67, 0x0a, 0x20, 0x40, 0x20, 0x68, 0x00, 0x16, 0x70, 0x00,
-        0x4e, 0x75, 0x70, 0xff, 0x60, 0xfa, 0x64, 0x6f, 0x73, 0x2e, 0x6c, 0x69, 0x62, 0x72, 0x61, 0x72,
-        0x79, 0x00
-    ] + Data(repeating: 0, count: 1024 - 40))
-    
-    internal let banditBootBlock: Data = Data([
-        0x44, 0x4f, 0x53, 0x07, 0x82, 0x2d, 0x53, 0x7a, 0x00, 0x00, 0x03, 0x70, 0x43, 0xfa, 0x00, 0x18,
-        0x4e, 0xae, 0xff, 0xa0, 0x4a, 0x80, 0x67, 0x0a, 0x20, 0x40, 0x20, 0x68, 0x00, 0x16, 0x70, 0x00,
-        0x4e, 0x75, 0x70, 0xff, 0x60, 0xfa, 0x64, 0x6f, 0x73, 0x2e, 0x6c, 0x69, 0x62, 0x72, 0x61, 0x72,
-        0x79, 0x00
-    ] + Data(repeating: 0, count: 1024 - 40))
-    
-    
+
+    /// Standard 1,024-byte AmigaDOS bootblock (12-byte header + 38-byte `dos.library` 68k bootcode + 974 zero bytes).
+    /// ADFlib's `adfVolInstallBootBlock` copies bytes `12..<1024` and computes the checksum while preserving the disk's `dosType`.
+    internal nonisolated static let standardBootCodeBytes: [UInt8] = [
+        0x43, 0xFA, 0x00, 0x18, 0x4E, 0xAE, 0xFF, 0xA0,
+        0x4A, 0x80, 0x67, 0x0A, 0x20, 0x40, 0x20, 0x68,
+        0x00, 0x16, 0x70, 0x00, 0x4E, 0x75, 0x70, 0xFF,
+        0x60, 0xFA, 0x64, 0x6F, 0x73, 0x2E, 0x6C, 0x69,
+        0x62, 0x72, 0x61, 0x72, 0x79, 0x00
+    ]
+
+    internal let standardAmigaDOSBootBlock: Data = {
+        let header: [UInt8] = [
+            0x44, 0x4F, 0x53, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x03, 0x70
+        ]
+        let prefix = header + standardBootCodeBytes
+        return Data(prefix + [UInt8](repeating: 0, count: 1024 - prefix.count))
+    }()
+
     init() {
-        if adf_runtime_acquire() == ADF_RC_OK {
+        let acquired = ADFLibSync.withLock { adf_runtime_acquire() == ADF_RC_OK }
+        if acquired {
             isADFlibAvailable = true
             log("ADFService: process-wide ADFlib runtime is available.")
         } else {
             log("ADFService: Error - Failed to acquire process-wide ADFlib runtime.")
         }
     }
-    
+
     deinit {
-        if let vol = adfVolume {
-            adfVolUnMount(vol)
-        }
-        if let dev = adfDevice {
-            adfDevUnMount(dev)
-            adfDevClose(dev)
+        if let url = accessedSecurityScopedURL {
+            url.stopAccessingSecurityScopedResource()
+            accessedSecurityScopedURL = nil
         }
     }
-    
-    internal func log(_ message: String) {
+
+    internal nonisolated func log(_ message: String) {
         Task {
             await LogStore.shared.add(message: message)
         }
     }
-    
-    internal func getADFLibError(context: String) -> String {
+
+    internal nonisolated func getADFLibError(context: String) -> String {
         let errorMessage = "ADFLib operation failed: \(context)."
         log(errorMessage)
         return errorMessage
     }
-    
+
     private func resetDiskInfo() {
         filesystemType = "N/A"
         isBootable = false
+        isReadOnly = false
         volumeLabel = "N/A"
         creationDateString = "N/A"
         diskSizeString = "N/A"
@@ -115,161 +164,228 @@ class ADFService {
         currentVolumeName = nil
         bootBlockType = "N/A"
     }
-    
+
     func openADF(filePath: String) -> Bool {
-        let fileURL = URL(fileURLWithPath: filePath)
-        
+        openADF(url: URL(fileURLWithPath: filePath))
+    }
+
+    func openADF(url fileURL: URL) -> Bool {
         currentImageKind = fileURL.pathExtension.lowercased() == "hdf" ? .hdf : .adf
         closeADF()
-        
+
         guard isADFlibAvailable else {
             log("ADFService.openADF: ABORT - ADFLib is not initialized.")
             return false
         }
-        
+
+        if fileURL.startAccessingSecurityScopedResource() {
+            accessedSecurityScopedURL = fileURL
+        }
+
         log("ADFService.openADF: === Starting Mount Process for: \"\(fileURL.path)\" ===")
-        
-        self.adfDevice = adfDevOpenWithDriver("dump", fileURL.path, AdfAccessMode(rawValue: UInt32(ACCESS_MODE_READWRITE_SWIFT)))
-        
-        if self.adfDevice == nil {
-            log("ADFService.openADF: adfDevOpenWithDriver FAILED. Aborting without resetting shared runtime state.")
+
+        let mountOutcome: (mounted: Bool, readOnly: Bool) = ADFLibSync.withLock {
+            if mountLocked(path: fileURL.path, accessMode: ACCESS_MODE_READWRITE_SWIFT) {
+                return (true, false)
+            }
+            log("ADFService.openADF: Read-write mount failed; attempting read-only fallback.")
+            if mountLocked(path: fileURL.path, accessMode: ACCESS_MODE_READONLY_SWIFT) {
+                return (true, true)
+            }
+            return (false, false)
+        }
+
+        guard mountOutcome.mounted else {
+            releaseSecurityScopedAccess()
+            log("ADFService.openADF: Mount failed in both read-write and read-only modes.")
             return false
         }
-        
-        if adfDevMount(self.adfDevice) != ADF_RC_OK {
-            log("ADFService.openADF: adfDevMount FAILED.")
-            adfDevClose(self.adfDevice)
-            self.adfDevice = nil
-            return false
-        }
-        
-        self.adfVolume = adfVolMount(self.adfDevice, 0, AdfAccessMode(rawValue: UInt32(ACCESS_MODE_READWRITE_SWIFT)))
-        if self.adfVolume == nil {
-            log("ADFService.openADF: adfVolMount FAILED.")
-            adfDevUnMount(self.adfDevice)
-            adfDevClose(self.adfDevice)
-            self.adfDevice = nil
-            return false
-        }
-        
+
+        isReadOnly = mountOutcome.readOnly
+        volumeBox.isReadOnly = mountOutcome.readOnly
         currentPath = []
         populateDiskInfo()
-        
-        log("ADFService.openADF: === Mount Process SUCCESS for volume: \(self.currentVolumeName ?? "N/A") ===")
+
+        let modeLabel = isReadOnly ? " (read-only)" : ""
+        log("ADFService.openADF: === Mount Process SUCCESS\(modeLabel) for volume: \(self.currentVolumeName ?? "N/A") ===")
         return true
     }
-    
+
+    private nonisolated func mountLocked(path: String, accessMode: UInt32) -> Bool {
+        let mode = AdfAccessMode(rawValue: accessMode)
+        guard let dev = adfDevOpenWithDriver("dump", path, mode) else {
+            return false
+        }
+        guard adfDevMount(dev) == ADF_RC_OK else {
+            adfDevClose(dev)
+            return false
+        }
+        guard let vol = adfVolMount(dev, 0, mode) else {
+            adfDevUnMount(dev)
+            adfDevClose(dev)
+            return false
+        }
+        volumeBox.device = dev
+        volumeBox.volume = vol
+        return true
+    }
+
+    private func releaseSecurityScopedAccess() {
+        if let url = accessedSecurityScopedURL {
+            url.stopAccessingSecurityScopedResource()
+            accessedSecurityScopedURL = nil
+        }
+    }
+
     internal func populateDiskInfo() {
-        guard let vol = self.adfVolume else {
+        struct Snapshot {
+            var filesystemType: String
+            var volumeLabel: String
+            var isBootable: Bool
+            var bootBlockType: String
+            var creationDateString: String
+            var diskSizeString: String
+            var usedSizeString: String
+            var freeSizeString: String
+            var percentFullString: String
+            var isReadOnly: Bool
+        }
+
+        let snapshot: Snapshot? = ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return nil }
+
+            var fsComponents: [String] = [adfVolIsFFS(vol) ? "FFS" : "OFS"]
+            if adfVolHasINTL(vol) { fsComponents.append("INTL") }
+            if adfVolHasDIRCACHE(vol) { fsComponents.append("DIRCACHE") }
+            let fsSummary = fsComponents.joined(separator: " ")
+
+            let label: String
+            if let volNameCStr = vol.pointee.volName {
+                label = String(cString: volNameCStr)
+            } else {
+                label = "Unnamed"
+            }
+
+            var bootBlock = AdfBootBlock()
+            var hasBootCode = false
+            var hasValidChecksum = false
+            let isBootableResult: Bool
+            let bootBlockDescription: String
+
+            if inspect_volume_bootblock(vol, &bootBlock, &hasBootCode, &hasValidChecksum) == ADF_RC_OK {
+                let flags = UInt8(bitPattern: bootBlock.dosType.3)
+                let dosFlagsDescription = Self.describeDosFlags(flags)
+
+                if hasBootCode && hasValidChecksum {
+                    isBootableResult = true
+                    let matchesStandard = Self.bootBlockMatchesStandardAmigaDOS(bootBlock)
+                    if matchesStandard {
+                        bootBlockDescription = "Standard AmigaDOS (\(dosFlagsDescription))"
+                    } else {
+                        bootBlockDescription = "Custom Bootblock (\(dosFlagsDescription))"
+                    }
+                } else if hasBootCode {
+                    isBootableResult = false
+                    bootBlockDescription = "Invalid Checksum (\(dosFlagsDescription))"
+                } else {
+                    isBootableResult = false
+                    bootBlockDescription = "Not Bootable (\(dosFlagsDescription))"
+                }
+            } else {
+                isBootableResult = false
+                bootBlockDescription = "N/A (Read Error)"
+                log("ADFService: Could not read boot block.")
+            }
+
+            let rootBlockSector = adfVolCalcRootBlk(vol)
+            var rootBlock = AdfRootBlock()
+            let creationStr: String
+            if rootBlockSector >= 0 && adfReadRootBlock(vol, UInt32(rootBlockSector), &rootBlock) == ADF_RC_OK {
+                creationStr = AmigaDateFormatting.formatRootCreationDate(rootBlock)
+            } else {
+                creationStr = "N/A (RootBlock Error)"
+                log("ADFService: Failed to read root block.")
+            }
+
+            let totalBlocks = Int64(adfVolGetSizeInBlocks(vol))
+            let freeBlocks = Int64(adfCountFreeBlocks(vol))
+            let usedBlocks = max(0, totalBlocks - freeBlocks)
+            let blockSize = Int64(vol.pointee.blockSize)
+
+            let diskSizeStr: String
+            let usedSizeStr: String
+            let freeSizeStr: String
+            let percentStr: String
+
+            if blockSize > 0 {
+                diskSizeStr = "\((totalBlocks * blockSize) / 1024) KB"
+                usedSizeStr = "\((usedBlocks * blockSize) / 1024) KB"
+                freeSizeStr = "\((freeBlocks * blockSize) / 1024) KB"
+                if totalBlocks > 0 {
+                    let percent = Double(usedBlocks) * 100.0 / Double(totalBlocks)
+                    percentStr = String(format: "%.0f%%", percent)
+                } else {
+                    percentStr = "0%"
+                }
+            } else {
+                diskSizeStr = "N/A"
+                usedSizeStr = "N/A"
+                freeSizeStr = "N/A"
+                percentStr = "N/A"
+                log("ADFService: Invalid block size from volume.")
+            }
+
+            return Snapshot(
+                filesystemType: fsSummary,
+                volumeLabel: label,
+                isBootable: isBootableResult,
+                bootBlockType: bootBlockDescription,
+                creationDateString: creationStr,
+                diskSizeString: diskSizeStr,
+                usedSizeString: usedSizeStr,
+                freeSizeString: freeSizeStr,
+                percentFullString: percentStr,
+                isReadOnly: vol.pointee.readOnly
+            )
+        }
+
+        guard let snapshot else {
             resetDiskInfo()
             return
         }
-        
-        var fsTempType = ""
-        if adfVolIsFFS(vol) == true {
-            fsTempType = "FFS"
-        } else {
-            fsTempType = "OFS"
-        }
-        if adfVolHasINTL(vol) == true {
-            fsTempType += " INTL"
-        }
-        if adfVolHasDIRCACHE(vol) == true {
-            fsTempType += " DIRCACHE"
-        }
-        self.filesystemType = fsTempType.trimmingCharacters(in: .whitespaces)
-        
-        if let volNameCStr = vol.pointee.volName {
-            self.volumeLabel = String(cString: volNameCStr)
-        } else {
-            self.volumeLabel = "Unnamed"
-        }
-        self.currentVolumeName = self.volumeLabel
-        
-        var bootBlock = AdfBootBlock()
-        if adfReadBootBlock(vol, &bootBlock) == ADF_RC_OK {
-            let dosTypeString = String(cString: [bootBlock.dosType.0, bootBlock.dosType.1, bootBlock.dosType.2].map { UInt8(bitPattern: $0) } + [0])
-            isBootable = (dosTypeString == "DOS")
-            
-            if isBootable {
-                switch bootBlock.dosType.3 {
-                case 0: bootBlockType = "Kickstart 1.3 Compatible (OFS)"
-                case 1: bootBlockType = "Kickstart 2.0+ Compatible (FFS)"
-                case 6: bootBlockType = "SCA Virus Killer"
-                case 7: bootBlockType = "Bandit Virus Killer"
-                default: bootBlockType = "Custom/Unknown"
-                }
-            } else {
-                bootBlockType = "Not Bootable"
-            }
-        } else {
-            isBootable = false
-            bootBlockType = "N/A (Read Error)"
-            log("ADFService: Could not read boot block.")
-        }
-        
-        let rootBlockSector = adfVolCalcRootBlk(vol)
-        var rootBlock = AdfRootBlock()
-        if adfReadRootBlock(vol, UInt32(rootBlockSector), &rootBlock) == ADF_RC_OK {
-            var components = DateComponents()
-            components.year = 1978
-            components.month = 1
-            components.day = 1
-            
-            if let amigaEpoch = Calendar.current.date(from: components) {
-                var totalSeconds = TimeInterval(rootBlock.cDays * 24 * 60 * 60)
-                totalSeconds += TimeInterval(rootBlock.cMins * 60)
-                totalSeconds += TimeInterval(rootBlock.cTicks) / 50.0
-                let creationDate = amigaEpoch.addingTimeInterval(totalSeconds)
-                
-                let dateFormatter = DateFormatter()
-                dateFormatter.dateFormat = "dd-MMM-yy HH:mm:ss"
-                creationDateString = dateFormatter.string(from: creationDate)
-            } else {
-                creationDateString = "Date Calc Error"
-            }
-        } else {
-            creationDateString = "N/A (RootBlock Error)"
-            log("ADFService: Failed to read root block.")
-        }
-        
-        let totalBlocks = Int64(adfVolGetSizeInBlocks(vol))
-        let freeBlocks = Int64(adfCountFreeBlocks(vol))
-        let usedBlocks = totalBlocks - freeBlocks
-        let blockSize = Int64(vol.pointee.blockSize)
-        
-        if blockSize > 0 {
-            let totalSizeKB = (totalBlocks * blockSize) / 1024
-            let usedSizeKB = (usedBlocks * blockSize) / 1024
-            let freeSizeKB = (freeBlocks * blockSize) / 1024
-            
-            diskSizeString = "\(totalSizeKB) KB"
-            usedSizeString = "\(usedSizeKB) KB"
-            freeSizeString = "\(freeSizeKB) KB"
-            
-            if totalBlocks > 0 {
-                let percent = Double(usedBlocks) * 100.0 / Double(totalBlocks)
-                percentFullString = String(format: "%.0f%%", percent)
-            } else {
-                percentFullString = "0%"
-            }
-        } else {
-            diskSizeString = "N/A"; usedSizeString = "N/A"; freeSizeString = "N/A"; percentFullString = "N/A";
-            log("ADFService: Invalid block size from volume.")
+
+        self.filesystemType = snapshot.filesystemType
+        self.volumeLabel = snapshot.volumeLabel
+        self.currentVolumeName = snapshot.volumeLabel
+        self.isBootable = snapshot.isBootable
+        self.bootBlockType = snapshot.bootBlockType
+        self.creationDateString = snapshot.creationDateString
+        self.diskSizeString = snapshot.diskSizeString
+        self.usedSizeString = snapshot.usedSizeString
+        self.freeSizeString = snapshot.freeSizeString
+        self.percentFullString = snapshot.percentFullString
+        self.isReadOnly = snapshot.isReadOnly
+    }
+
+    internal nonisolated static func describeDosFlags(_ flags: UInt8) -> String {
+        var parts: [String] = [(flags & FS_TYPE_FFS_SWIFT) != 0 ? "FFS" : "OFS"]
+        if (flags & FS_TYPE_INTL_SWIFT) != 0 { parts.append("INTL") }
+        if (flags & FS_TYPE_DIRCACHE_SWIFT) != 0 { parts.append("DIRCACHE") }
+        return parts.joined(separator: "+")
+    }
+
+    private nonisolated static func bootBlockMatchesStandardAmigaDOS(_ bootBlock: AdfBootBlock) -> Bool {
+        withUnsafeBytes(of: bootBlock.data) { raw in
+            guard raw.count >= standardBootCodeBytes.count else { return false }
+            return raw.prefix(standardBootCodeBytes.count).elementsEqual(standardBootCodeBytes)
         }
     }
-    
-    
+
     func closeADF() {
-        if let vol = self.adfVolume {
-            adfVolUnMount(vol)
-            self.adfVolume = nil
+        ADFLibSync.withLock {
+            volumeBox.closeLocked()
         }
-        if let dev = self.adfDevice {
-            adfDevUnMount(dev)
-            adfDevClose(dev)
-            self.adfDevice = nil
-        }
+        releaseSecurityScopedAccess()
         resetDiskInfo()
         currentPath = []
         log("ADFService: ADF closed.")

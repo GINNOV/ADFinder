@@ -8,6 +8,8 @@
 #ifndef ADF_SWIFT_HELPERS_H
 #define ADF_SWIFT_HELPERS_H
 
+#include <stddef.h>
+#include <stdbool.h>
 #include "adf_types.h" // For uint32_t, int32_t, SECTNUM
 #include "adf_dir.h"   // For the full definition of struct AdfEntry
 #include "adf_env.h"   // For AdfLogFct type
@@ -53,7 +55,24 @@ ADF_RETCODE add_file_to_adf_c(
     const uint8_t* buffer,
     uint32_t bufferSize
 );
-ADF_RETCODE parse_boot_block(const uint8_t* data, struct AdfBootBlock* boot);
-ADF_RETCODE parse_root_block(const uint8_t* adf_data, uint32_t block_size, uint32_t root_block_sector, struct AdfRootBlock* root);
+ADF_RETCODE remove_entry_safe_c(
+    struct AdfVolume* vol,
+    ADF_SECTNUM parentSector,
+    const char* name
+);
+ADF_RETCODE parse_boot_block(const uint8_t* data, size_t data_len, struct AdfBootBlock* boot);
+ADF_RETCODE parse_root_block(
+    const uint8_t* adf_data,
+    size_t data_len,
+    uint32_t block_size,
+    uint32_t root_block_sector,
+    struct AdfRootBlock* root
+);
+ADF_RETCODE inspect_volume_bootblock(
+    struct AdfVolume* vol,
+    struct AdfBootBlock* boot,
+    bool* has_bootcode,
+    bool* has_valid_checksum
+);
 
 #endif /* ADF_SWIFT_HELPERS_H */

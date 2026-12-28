@@ -7,6 +7,7 @@ CONFIGURATION="Release"
 PROJECT_PATH=""
 OUTPUT_PATH=""
 INCLUDE_SOURCE=0
+UNSIGNED=0
 
 usage() {
     echo "usage: $0 [--project path] [--scheme name] [--configuration Debug|Release] [--unsigned] [--output directory] [--include-source]" >&2
@@ -19,7 +20,7 @@ while [[ $# -gt 0 ]]; do
         --scheme) SCHEME="$2"; shift 2 ;;
         --configuration) CONFIGURATION="$2"; shift 2 ;;
         --output) OUTPUT_PATH="$2"; shift 2 ;;
-        --unsigned) shift ;;
+        --unsigned) UNSIGNED=1; shift ;;
         --include-source) INCLUDE_SOURCE=1; shift ;;
         *) usage ;;
     esac
@@ -31,6 +32,8 @@ REPO_ROOT="$ADFinder_ROOT"
 PROJECT_PATH="${PROJECT_PATH:-$ADFinder_ROOT/ADFinder.xcodeproj}"
 OUTPUT_PATH="${OUTPUT_PATH:-$ADFinder_ROOT/.artifacts/releases}"
 SOURCE_ROOT="${ADFLIB_VERIFIED_SOURCE_ROOT:?ADFLIB_VERIFIED_SOURCE_ROOT is required}"
+ADFLIB_PYTHON="${ADFLIB_PYTHON:-$(command -v python3 || true)}"
+ENTITLEMENTS_PATH="$ADFinder_ROOT/ADFinder/ADFinder.entitlements"
 ARCHITECTURE="$(uname -m)"
 LOCKFILE="$ADFinder_ROOT/ADFinder.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved"
 LOCK_DIGEST="$(shasum -a 256 "$LOCKFILE" | awk '{print $1}')"
@@ -41,11 +44,18 @@ ARCHIVE_PATH="$OUTPUT_PATH/$PROJECT_NAME.xcarchive"
 APP_PATH="$OUTPUT_PATH/$PROJECT_NAME.app"
 
 case "$ARCHITECTURE" in arm64|x86_64) ;; *) echo "unsupported_architecture: $ARCHITECTURE" >&2; exit 2 ;; esac
+test -n "$ADFLIB_PYTHON" && test -x "$ADFLIB_PYTHON" || { echo "adflib_python_missing: $ADFLIB_PYTHON" >&2; exit 2; }
 test -d "$SOURCE_ROOT" || { echo "verified_adflib_source_missing: $SOURCE_ROOT" >&2; exit 2; }
 test -d "$SOURCE_PACKAGES" || { echo "swiftpm_closure_missing: $SOURCE_PACKAGES" >&2; exit 2; }
+test -f "$ENTITLEMENTS_PATH" || { echo "entitlements_missing: $ENTITLEMENTS_PATH" >&2; exit 2; }
 mkdir -p "$OUTPUT_PATH"
 rm -rf "$BUILD_ROOT" "$ARCHIVE_PATH" "$APP_PATH"
 mkdir -p "$BUILD_ROOT"
+
+SIGN_FLAGS=()
+if [[ "$UNSIGNED" -eq 1 ]]; then
+    SIGN_FLAGS+=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO)
+fi
 
 xcodebuild archive \
     -project "$PROJECT_PATH" \
@@ -56,8 +66,8 @@ xcodebuild archive \
     -derivedDataPath "$BUILD_ROOT/DerivedData" \
     ARCHS="$ARCHITECTURE" \
     ONLY_ACTIVE_ARCH=YES \
-    CODE_SIGNING_ALLOWED=NO \
-    CODE_SIGNING_REQUIRED=NO \
+    "${SIGN_FLAGS[@]}" \
+    ADFLIB_PYTHON="$ADFLIB_PYTHON" \
     ADFLIB_VERIFIED_SOURCE_ROOT="$SOURCE_ROOT" \
     -clonedSourcePackagesDirPath "$SOURCE_PACKAGES" \
     -disableAutomaticPackageResolution
@@ -78,12 +88,24 @@ if [[ "$INCLUDE_SOURCE" -eq 1 ]]; then
     cp "$APP_PATH/Contents/Resources/ADFinder-corresponding-source.tar.gz" "$ARCHIVE_PATH/Products/Applications/$PROJECT_NAME.app/Contents/Resources/ADFinder-corresponding-source.tar.gz"
 fi
 
+# Sign ONCE before packaging both ZIP and DMG so both artifacts ship identical app bytes
+# with full sandbox, bookmarks, and Sparkle entitlements preserved.
+if [[ "$UNSIGNED" -eq 1 ]]; then
+    BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Contents/Info.plist")"
+    RESOLVED_ENTITLEMENTS="$(mktemp)"
+    trap 'rm -f "$RESOLVED_ENTITLEMENTS"' EXIT
+    sed "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/${BUNDLE_IDENTIFIER}/g" "$ENTITLEMENTS_PATH" > "$RESOLVED_ENTITLEMENTS"
+    codesign --sign - --force --deep --entitlements "$RESOLVED_ENTITLEMENTS" "$APP_PATH"
+    rm -f "$RESOLVED_ENTITLEMENTS"
+fi
+
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
 BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Contents/Info.plist")"
 ZIP_PATH="$OUTPUT_PATH/$PROJECT_NAME-${VERSION}_${BUILD_NUMBER}.zip"
 DMG_BASE="$OUTPUT_PATH/$PROJECT_NAME.dmg"
 /usr/bin/ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$ZIP_PATH"
 bash "$SCRIPT_DIR/gendmg.sh" \
+    --skip-sign \
     --readme "$ADFinder_ROOT/readme.md" \
     --app "$APP_PATH" \
     --dmg "$DMG_BASE" \

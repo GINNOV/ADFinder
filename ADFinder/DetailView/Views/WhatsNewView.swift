@@ -8,7 +8,7 @@
 import SwiftUI
 
 struct WhatsNewView: View {
-    @Binding var showWhatsNew: Bool
+    @Environment(\.dismiss) private var dismiss
     @AppStorage("dontShowWhatsNew") private var dontShowWhatsNew = false
 
     var body: some View {
@@ -21,9 +21,9 @@ struct WhatsNewView: View {
             VStack(alignment: .leading, spacing: 15) {
                 FeatureView(
                     title: "🔍 Quick Look Support",
-                    description: "You can use the spacebar on files and if you have the right plugin installed, Quick Look will show you the preview. Install IFFViewer for IFF images"
+                    description: "You can use the spacebar or ⌘Y on files and if you have the right plugin installed, Quick Look will show you the preview. Install IFFViewer for IFF images"
                 )
-                
+
                 FeatureView(
                     title: "💿 Disk Analysis",
                     description: "You can now compare two images by sectors. This is useful for checking for data corruption or comparing two versions of an image."
@@ -33,14 +33,14 @@ struct WhatsNewView: View {
                     description: "You can now create Hard Drive files or disks with specific boot blocks."
                 )
             }
-            
+
             Spacer()
 
             HStack {
                 Toggle("Don't show this message again", isOn: $dontShowWhatsNew)
                 Spacer()
                 Button("Dismiss") {
-                    showWhatsNew = false
+                    dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
             }
@@ -73,5 +73,5 @@ struct FeatureView: View {
 }
 
 #Preview {
-    WhatsNewView(showWhatsNew: .constant(true))
+    WhatsNewView()
 }

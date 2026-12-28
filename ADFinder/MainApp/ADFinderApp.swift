@@ -10,20 +10,19 @@ import UniformTypeIdentifiers
 
 @main
 struct ADFinderApp: App {
-    @AppStorage("rememberWindowSize") private var rememberWindowSize = false
     @AppStorage("autoEnableTabs") private var autoEnableTabs = false
     @AppStorage("openLastKnownDisk") private var openLastKnownDisk = false
     @AppStorage("lastVersionPromptedFor") private var lastVersionPromptedFor: String = ""
     @AppStorage("dontShowWhatsNew") private var dontShowWhatsNew = false
-    
-    @State private var adfService = ADFService()
+
     @State private var recentFilesService = RecentFilesService()
     @State private var logStore = LogStore.shared
-    
+
     private let updaterController = UpdaterController()
-    
+
     @Environment(\.openWindow) internal var openWindow
-    
+    @FocusedValue(\.openDiskAction) private var openDiskAction
+
     private static var didRunUpdateCheck = false
 
     static let adfUType = UTType("public.retro.adf")!
@@ -32,16 +31,12 @@ struct ADFinderApp: App {
     init() {
         let openLast = UserDefaults.standard.bool(forKey: "openLastKnownDisk")
         let autoTabs = UserDefaults.standard.bool(forKey: "autoEnableTabs")
-        if openLast || autoTabs {
-            NSWindow.allowsAutomaticWindowTabbing = true
-        } else {
-            NSWindow.allowsAutomaticWindowTabbing = false
-        }
+        NSWindow.allowsAutomaticWindowTabbing = openLast || autoTabs
     }
-    
+
     var body: some Scene {
         WindowGroup(for: URL.self) { $url in
-            ContentView(adfService: adfService, recentFilesService: recentFilesService, initialURL: url)
+            ContentView(recentFilesService: recentFilesService, initialURL: url)
                 .environment(logStore)
                 .onAppear {
                     if !Self.didRunUpdateCheck {
@@ -52,30 +47,34 @@ struct ADFinderApp: App {
         }
         .commands {
             AmigaMenuCommands()
-            
+
             CommandGroup(replacing: .appInfo) {
                 Button("About ADFinder") {
-                    NotificationCenter.default.post(name: .showAboutWindow, object: nil)
+                    openWindow(id: "about-window")
                 }
-                
+
                 Button("Check for Updates...") {
                     updaterController.checkForUpdates()
                 }
             }
-            
+
             CommandGroup(after: .appInfo) {
                 Button("What's new...") {
-                    NotificationCenter.default.post(name: .showWhatsNewWindow, object: nil)
+                    openWindow(id: "whats-new-window")
                 }
             }
-            
+
             CommandGroup(replacing: .importExport) {
                 Button("Open ADF...") {
-                    NotificationCenter.default.post(name: .openAdfFile, object: nil)
+                    if let action = openDiskAction {
+                        action()
+                    } else {
+                        openWindow(id: "main")
+                    }
                 }
                 .keyboardShortcut("o", modifiers: .command)
             }
-            
+
             CommandGroup(after: .importExport) {
                 Menu("Open Recent") {
                     ForEach(recentFilesService.recentFiles, id: \.self) { url in
@@ -83,7 +82,7 @@ struct ADFinderApp: App {
                             openWindow(value: url)
                         }
                     }
-                    
+
                     if !recentFilesService.recentFiles.isEmpty {
                         Divider()
                         Button("Clear Menu") {
@@ -92,22 +91,22 @@ struct ADFinderApp: App {
                     }
                 }
             }
-            
+
             CommandGroup(after: .windowList) {
                 Button("Show ADFlib Console") {
                     openWindow(id: "console-window")
                 }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
-                
+
                 Button("Show Disk Comparator") {
                     openWindow(id: "compare-window")
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
             }
         }
-        
+
         WindowGroup("ADFinder", id: "main") {
-            ContentView(adfService: adfService, recentFilesService: recentFilesService)
+            ContentView(recentFilesService: recentFilesService)
                 .environment(logStore)
                 .onAppear {
                     if !Self.didRunUpdateCheck {
@@ -115,32 +114,38 @@ struct ADFinderApp: App {
                         Self.didRunUpdateCheck = true
                     }
                 }
-                .onOpenURL { url in
-                    // rationale: This log message will confirm if the app is receiving the "Open With" event from Finder.
-                    logStore.add(message: "ADFinderApp: Received URL from onOpenURL: \(url.path)")
-                    NotificationCenter.default.post(name: .openSpecificAdfFile, object: url)
-                }
         }
 
         Settings {
             PreferencesView()
         }
-        
+
+        Window("About ADFinder", id: "about-window") {
+            AboutView()
+        }
+        .windowResizability(.contentSize)
+
+        Window("What's New in ADFinder", id: "whats-new-window") {
+            WhatsNewView()
+        }
+        .windowResizability(.contentSize)
+
         Window("ADFlib Console", id: "console-window") {
             ConsoleView()
                 .environment(logStore)
         }
-        
+
         Window("ADF Disk Comparator", id: "compare-window") {
             ADFCompareView()
         }
     }
-    
+
     private func presentWhatsNewIfNeeded() {
         let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-        
+
         if !dontShowWhatsNew && currentVersion != lastVersionPromptedFor {
-            NotificationCenter.default.post(name: .showWhatsNewWindow, object: nil)
+            lastVersionPromptedFor = currentVersion
+            openWindow(id: "whats-new-window")
         }
     }
 }

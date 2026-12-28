@@ -24,6 +24,7 @@ struct FileListView: View {
     let showInfoAlert: (AmigaEntry) -> Void
     let viewFileContent: (AmigaEntry) -> Void
     let viewAsText: (AmigaEntry) -> Void
+    let quickLookAction: () -> Void
     let handleMove: (Set<AmigaEntry.ID>, AmigaEntry) -> Void
     let handleMoveToParent: (Set<AmigaEntry.ID>) -> Void
     let renameAction: (AmigaEntry) -> Void
@@ -56,6 +57,12 @@ struct FileListView: View {
             }
         }
         .listStyle(.inset(alternatesRowBackgrounds: true))
+        .focusable()
+        .onKeyPress(.space) {
+            guard !selectedEntryIDs.isEmpty else { return .ignored }
+            quickLookAction()
+            return .handled
+        }
     }
     
     // MARK: - Up Directory Button
@@ -177,7 +184,7 @@ struct FileEntryRowView<ContextMenuContent: View>: View, Equatable {
     let onDrag: () -> NSItemProvider
     
     static func == (lhs: FileEntryRowView, rhs: FileEntryRowView) -> Bool {
-        return lhs.entry.id == rhs.entry.id &&
+        return lhs.entry == rhs.entry &&
                lhs.isSelected == rhs.isSelected &&
                lhs.isDragTarget == rhs.isDragTarget
     }

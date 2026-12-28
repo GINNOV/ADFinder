@@ -8,24 +8,21 @@
 import SwiftUI
 
 struct AmigaMenuCommands: Commands {
-    
+
     @FocusedValue(\.amigaActions) private var actions: DetailToolbar.Actions?
     @FocusedValue(\.isFileOpen) private var isFileOpen: Bool?
     @FocusedValue(\.isEntrySelected) private var isEntrySelected: Bool?
-    
+
     var body: some Commands {
         CommandMenu("Amiga") {
             if let actions = actions {
                 let isFileOpen = self.isFileOpen ?? false
                 let isEntrySelected = self.isEntrySelected ?? false
 
-                // enable at app's level the trapping of the space bar
-                Button("Quick Look") {
-                                NotificationCenter.default.post(name: .triggerQuickLook, object: nil)
-                            }
-                            .keyboardShortcut(" ", modifiers: [])
-                            .disabled(isEntrySelected == false)
-                
+                Button("Quick Look", action: actions.quickLook)
+                    .keyboardShortcut("y", modifiers: .command)
+                    .disabled(!isEntrySelected)
+
                 // MARK: - File Operations
                 Button("New Blank ADF...", action: actions.newADF)
                 Button("Save ADF As...", action: actions.saveADF)
@@ -40,24 +37,24 @@ struct AmigaMenuCommands: Commands {
                     .disabled(!isFileOpen)
                 Button("New Folder...", action: actions.newFolder)
                     .disabled(!isFileOpen)
-                
+
                 Button("Edit Volume Name...", action: actions.editVolumeName)
                     .disabled(!isFileOpen)
-                
+
                 Divider()
-                
+
                 // MARK: - Selected Item Operations
                 Button("Get Info", action: actions.getInfo)
                     .disabled(!isEntrySelected)
                     .keyboardShortcut("i", modifiers: .command)
-                
+
                 Button("Set Permissions...", action: actions.setPermissions)
                     .disabled(!isEntrySelected)
                     .keyboardShortcut("p", modifiers: [.command, .shift])
 
                 Button("View as Hex", action: actions.viewContent)
                     .disabled(!isEntrySelected)
-                
+
                 Button("View as Text", action: actions.viewAsText)
                     .disabled(!isEntrySelected)
 
@@ -70,7 +67,7 @@ struct AmigaMenuCommands: Commands {
                     .disabled(!isEntrySelected)
                 Button("Delete Item", action: actions.delete)
                     .disabled(!isEntrySelected)
-                    .keyboardShortcut(.delete, modifiers: [])
+                    .keyboardShortcut(.delete, modifiers: .command)
             }
         }
     }

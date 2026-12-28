@@ -7,141 +7,196 @@
 
 import Foundation
 
-extension ADFService {
-    
-    private func getDownloadURL() -> URL? {
-        if let bookmarkData = UserDefaults.standard.data(forKey: "downloadLocationBookmark") {
+enum DownloadLocationHelper {
+    static let bookmarkDefaultsKey = "downloadLocationBookmark"
+
+    static func resolveDownloadDirectory() -> URL? {
+        if let bookmarkData = UserDefaults.standard.data(forKey: bookmarkDefaultsKey) {
             do {
                 var isStale = false
-                let url = try URL(resolvingBookmarkData: bookmarkData, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &isStale)
+                let url = try URL(
+                    resolvingBookmarkData: bookmarkData,
+                    options: .withSecurityScope,
+                    relativeTo: nil,
+                    bookmarkDataIsStale: &isStale
+                )
                 if isStale {
-                    let newBookmarkData = try url.bookmarkData(options: .withSecurityScope, includingResourceValuesForKeys: nil, relativeTo: nil)
-                    UserDefaults.standard.set(newBookmarkData, forKey: "downloadLocationBookmark")
+                    let refreshed = try url.bookmarkData(
+                        options: .withSecurityScope,
+                        includingResourceValuesForKeys: nil,
+                        relativeTo: nil
+                    )
+                    UserDefaults.standard.set(refreshed, forKey: bookmarkDefaultsKey)
                 }
                 return url
             } catch {
-                print("Error resolving bookmark: \(error.localizedDescription). Falling back to default.")
                 return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
             }
-        } else {
-            return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+        }
+        return FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
+    }
+
+    static func withDownloadDirectory<T>(_ body: (URL) throws -> T) throws -> T {
+        guard let url = resolveDownloadDirectory() else {
+            throw NSError(
+                domain: "ADFinderDownloadLocation",
+                code: 1,
+                userInfo: [NSLocalizedDescriptionKey: "Could not determine download location."]
+            )
+        }
+        let didStartAccessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccessing {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        return try body(url)
+    }
+}
+
+extension ADFService {
+
+    private nonisolated static let listingDateFormatter: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "dd-MMM-yyyy"
+        return formatter
+    }()
+
+    func createDiskDump(fileURL: URL) -> (String?, URL?) {
+        let label = self.volumeLabel
+        return Self.createDiskDumpImpl(fileURL: fileURL, volumeLabel: label)
+    }
+
+    func createDiskDumpAsync(fileURL: URL) async -> (String?, URL?) {
+        let label = self.volumeLabel
+        return await ADFLibSync.runOffMain {
+            Self.createDiskDumpImpl(fileURL: fileURL, volumeLabel: label)
         }
     }
 
-    
-    func createDiskDump(fileURL: URL) -> (String?, URL?) {
-        var downloadURL: URL?
-        var needsToStopAccessing = false
-        if let resolvedURL = getDownloadURL() {
-            downloadURL = resolvedURL
-            if resolvedURL.startAccessingSecurityScopedResource() {
-                needsToStopAccessing = true
-            }
-        } else {
-             return ("Could not determine download location.", nil)
-        }
-        defer {
-            if needsToStopAccessing {
-                downloadURL?.stopAccessingSecurityScopedResource()
-            }
-        }
-        
+    private nonisolated static func createDiskDumpImpl(fileURL: URL, volumeLabel: String) -> (String?, URL?) {
         do {
-            let data = try Data(contentsOf: fileURL)
-            var hexdumpString = ""
-            let bytesPerRow = 16
-            
-            for i in stride(from: 0, to: data.count, by: bytesPerRow) {
-                let offsetStr = String(format: "%08x", i)
-                let chunk = data[i..<min(i + bytesPerRow, data.count)]
-                
-                var hexPart = ""
-                for (j, byte) in chunk.enumerated() {
-                    if j == 8 { hexPart += " " }
-                    hexPart += String(format: "%02x ", byte)
+            let outputURL = try DownloadLocationHelper.withDownloadDirectory { downloadDir -> URL in
+                let baseName = (volumeLabel.isEmpty || volumeLabel == "N/A")
+                    ? fileURL.deletingPathExtension().lastPathComponent
+                    : volumeLabel
+                let invalidChars = CharacterSet(charactersIn: ":/\\?%*|\"<>")
+                let cleanName = baseName.components(separatedBy: invalidChars).joined(separator: "_")
+                let destination = downloadDir.appendingPathComponent("\(cleanName)_dump.txt")
+
+                let inputHandle = try FileHandle(forReadingFrom: fileURL)
+                defer { try? inputHandle.close() }
+
+                FileManager.default.createFile(atPath: destination.path, contents: nil)
+                let outputHandle = try FileHandle(forWritingTo: destination)
+                defer { try? outputHandle.close() }
+
+                let readChunkSize = 64 * 1024 // 64 KB chunks to avoid loading huge HDFs into RAM
+                let bytesPerRow = 16
+                var globalOffset = 0
+
+                while true {
+                    let chunk = try inputHandle.read(upToCount: readChunkSize) ?? Data()
+                    if chunk.isEmpty { break }
+
+                    var textChunk = String()
+                    textChunk.reserveCapacity(chunk.count * 5)
+
+                    chunk.withUnsafeBytes { raw in
+                        guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+                        var localOffset = 0
+                        while localOffset < raw.count {
+                            let rowLen = min(bytesPerRow, raw.count - localOffset)
+                            textChunk += String(format: "%08x  ", globalOffset + localOffset)
+
+                            var hexPart = ""
+                            hexPart.reserveCapacity(bytesPerRow * 3 + 2)
+                            var asciiPart = ""
+                            asciiPart.reserveCapacity(bytesPerRow)
+
+                            for j in 0..<rowLen {
+                                if j == 8 { hexPart += " " }
+                                let byte = base[localOffset + j]
+                                hexPart += String(format: "%02x ", byte)
+                                asciiPart.append((byte >= 32 && byte <= 126) ? Character(UnicodeScalar(byte)) : ".")
+                            }
+                            if rowLen < bytesPerRow {
+                                let missing = bytesPerRow - rowLen
+                                let extraGap = rowLen <= 8 ? 1 : 0
+                                hexPart += String(repeating: " ", count: missing * 3 + extraGap)
+                            }
+                            textChunk += "\(hexPart) |\(asciiPart)|\n"
+                            localOffset += rowLen
+                        }
+                    }
+
+                    if let outBytes = textChunk.data(using: .utf8) {
+                        try outputHandle.write(contentsOf: outBytes)
+                    }
+                    globalOffset += chunk.count
                 }
-                
-                var asciiPart = ""
-                for byte in chunk {
-                    asciiPart += (byte >= 32 && byte <= 126) ? String(UnicodeScalar(byte)) : "."
-                }
-                
-                hexdumpString += "\(offsetStr)  \(hexPart.padding(toLength: bytesPerRow * 3 + 1, withPad: " ", startingAt: 0))|\(asciiPart)|\n"
+                return destination
             }
-
-            guard let finalDownloadURL = downloadURL else {
-                return ("Download location is invalid.", nil)
-            }
-
-            let baseName = self.volumeLabel.isEmpty ? fileURL.deletingPathExtension().lastPathComponent : self.volumeLabel
-            let invalidChars = CharacterSet(charactersIn: ":/\\?%*|\"<>")
-            let cleanName = baseName.components(separatedBy: invalidChars).joined(separator: "_")
-            let outputURL = finalDownloadURL.appendingPathComponent("\(cleanName)_dump.txt")
-
-            try hexdumpString.write(to: outputURL, atomically: true, encoding: .utf8)
-            
-            return (nil, outputURL) // Success
+            return (nil, outputURL)
         } catch {
             return ("Failed to create disk dump: \(error.localizedDescription)", nil)
         }
     }
-    
+
     func generateDirectoryListing() -> (String?, URL?) {
-        guard self.adfVolume != nil else {
+        let box = volumeBox
+        let label = self.volumeLabel
+        let originalPath = self.currentPath
+        return Self.generateDirectoryListingImpl(box: box, volumeLabel: label, restorePath: originalPath)
+    }
+
+    func generateDirectoryListingAsync() async -> (String?, URL?) {
+        let box = volumeBox
+        let label = self.volumeLabel
+        let originalPath = self.currentPath
+        return await ADFLibSync.runOffMain {
+            Self.generateDirectoryListingImpl(box: box, volumeLabel: label, restorePath: originalPath)
+        }
+    }
+
+    private nonisolated static func generateDirectoryListingImpl(
+        box: ADFVolumeBox,
+        volumeLabel: String,
+        restorePath: [String]
+    ) -> (String?, URL?) {
+        let listingText: String? = ADFLibSync.withLock {
+            guard let vol = box.volume else { return nil }
+            defer { _ = navigateToPathLocked(vol: vol, path: restorePath) }
+
+            var output = "Contents of \(volumeLabel)\n"
+            output += String(repeating: "-", count: 79) + "\n"
+            output += " PERMSSN     UID  GID    PACKED    SIZE RATIO     CRC-STAMP         NAME\n"
+            output += String(repeating: "-", count: 79) + "\n"
+            output += _recursiveListLocked(vol: vol, path: [], pathPrefix: "")
+            return output
+        }
+
+        guard let output = listingText else {
             return ("Volume not mounted.", nil)
         }
 
-        let originalPath = self.currentPath
-        self.currentPath = []
-        _ = navigateToInternalPath()
-        
-        var output = "Contents of \(self.volumeLabel)\n"
-        output += String(repeating: "-", count: 79) + "\n"
-        output += " PERMSSN    UID  GID    PACKED    SIZE RATIO     CRC-STAMP         NAME\n"
-        output += String(repeating: "-", count: 79) + "\n"
-
-        let listing = _recursiveList(pathPrefix: "")
-        output += listing
-
-        self.currentPath = originalPath
-        if !navigateToInternalPath() {
-            log("ADFService: CRITICAL - Failed to restore path after directory listing.")
-        }
-
-        var downloadURL: URL?
-        var needsToStopAccessing = false
-        if let resolvedURL = getDownloadURL() {
-            downloadURL = resolvedURL
-            if resolvedURL.startAccessingSecurityScopedResource() {
-                needsToStopAccessing = true
-            }
-        } else {
-             return ("Could not determine download location.", nil)
-        }
-        defer {
-            if needsToStopAccessing {
-                downloadURL?.stopAccessingSecurityScopedResource()
-            }
-        }
-
         do {
-            guard let finalDownloadURL = downloadURL else {
-                return ("Download location is invalid.", nil)
+            let outputURL = try DownloadLocationHelper.withDownloadDirectory { downloadDir -> URL in
+                let baseName = (volumeLabel.isEmpty || volumeLabel == "N/A") ? "UntitledDisk" : volumeLabel
+                let invalidChars = CharacterSet(charactersIn: ":/\\?%*|\"<>")
+                let cleanName = baseName.components(separatedBy: invalidChars).joined(separator: "_")
+                let destination = downloadDir.appendingPathComponent("\(cleanName)_dirs.txt")
+                try output.write(to: destination, atomically: true, encoding: .utf8)
+                return destination
             }
-            let baseName = self.volumeLabel.isEmpty ? "UntitledDisk" : self.volumeLabel
-            let invalidChars = CharacterSet(charactersIn: ":/\\?%*|\"<>")
-            let cleanName = baseName.components(separatedBy: invalidChars).joined(separator: "_")
-            let outputURL = finalDownloadURL.appendingPathComponent("\(cleanName)_dirs.txt")
-
-            try output.write(to: outputURL, atomically: true, encoding: .utf8)
-            
             return (nil, outputURL)
         } catch {
             return ("Failed to save directory listing: \(error.localizedDescription)", nil)
         }
     }
 
-    private func protectionBitsToString(_ bits: UInt32) -> String {
+    internal nonisolated static func protectionBitsToString(_ bits: UInt32) -> String {
         var string = "---"
         string += (bits & FIBF_HOLD_SWIFT) != 0 ? "h" : "-"
         string += (bits & FIBF_SCRIPT_SWIFT) != 0 ? "s" : "-"
@@ -153,42 +208,32 @@ extension ADFService {
         string += (bits & ACCMASK_D_SWIFT) == 0 ? "d" : "-"
         return string
     }
-    
-    private func _recursiveList(pathPrefix: String) -> String {
-            var resultString = ""
-            let entries = self.listCurrentDirectory()
 
-            let sortedEntries = entries.sorted {
-                if $0.type == .directory && $1.type != .directory { return true }
-                if $0.type != .directory && $1.type == .directory { return false }
-                return $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending
-            }
+    private nonisolated static func _recursiveListLocked(
+        vol: UnsafeMutablePointer<AdfVolume>,
+        path: [String],
+        pathPrefix: String
+    ) -> String {
+        var resultString = ""
+        let entries = listDirectoryLocked(vol: vol, path: path)
 
-            for entry in sortedEntries {
-                let fullPath = pathPrefix + entry.name
-                
-                if entry.type == .directory {
-                    let perms = protectionBitsToString(entry.protectionBits).padding(toLength: 10, withPad: " ", startingAt: 0)
-                    let line = "\(perms)    0    0         -       - ---       ---- -------- \(fullPath)/\n"
-                    resultString += line
-                    
-                    let parentPath = self.currentPath
-                    if navigateToDirectory(entry.name) {
-                        resultString += _recursiveList(pathPrefix: fullPath + "/")
-                        self.currentPath = parentPath
-                        _ = self.navigateToInternalPath()
-                    }
-                } else if entry.type == .file {
-                    let perms = protectionBitsToString(entry.protectionBits).padding(toLength: 10, withPad: " ", startingAt: 0)
-                    let sizeStr = String(entry.size).padding(toLength: 8, withPad: " ", startingAt: 0)
-                    let dateFormatter = DateFormatter()
-                    dateFormatter.dateFormat = "dd-MMM-yyyy"
-                    let dateStr = dateFormatter.string(from: entry.date).padding(toLength: 12, withPad: " ", startingAt: 0)
+        for entry in entries {
+            let fullPath = pathPrefix + entry.name
+            let perms = protectionBitsToString(entry.protectionBits).padding(toLength: 11, withPad: " ", startingAt: 0)
 
-                    let line = "\(perms)    0    0 \(sizeStr) \(sizeStr) 100.0%%    ---- \(dateStr) \(fullPath)\n"
-                    resultString += line
+            if entry.type == .directory {
+                resultString += "\(perms)    0    0         -       - ---       ---- -------- \(fullPath)/\n"
+                let childPath = path + [entry.name]
+                if navigateToPathLocked(vol: vol, path: childPath) {
+                    resultString += _recursiveListLocked(vol: vol, path: childPath, pathPrefix: fullPath + "/")
+                    _ = navigateToPathLocked(vol: vol, path: path)
                 }
+            } else if entry.type == .file {
+                let sizeStr = String(entry.size).padding(toLength: 8, withPad: " ", startingAt: 0)
+                let dateStr = listingDateFormatter.string(from: entry.date).padding(toLength: 12, withPad: " ", startingAt: 0)
+                resultString += "\(perms)    0    0 \(sizeStr) \(sizeStr) 100.0%    ---- \(dateStr) \(fullPath)\n"
             }
-            return resultString
         }
+        return resultString
+    }
 }

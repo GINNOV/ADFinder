@@ -34,6 +34,7 @@ static const uint32_t ACCMASK_W_SWIFT = (1 << 2); // Write protection
 static const uint32_t ACCMASK_E_SWIFT = (1 << 1); // Execute protection
 static const uint32_t ACCMASK_D_SWIFT = (1 << 0); // Delete protection
 
+static const int32_t ST_ROOT_SWIFT  =  ADF_ST_ROOT;
 static const int32_t ST_FILE_SWIFT  = -3;
 static const int32_t ST_DIR_SWIFT   =  2;
 static const int32_t ST_LFILE_SWIFT = -4;
@@ -41,9 +42,12 @@ static const int32_t ST_LDIR_SWIFT  =  4;
 
 static const int32_t ADF_RC_OK_SWIFT = 0;
 
-static const uint8_t FS_TYPE_OFS_SWIFT = ADF_DOSFS_OFS;
-static const uint8_t FS_TYPE_FFS_SWIFT = ADF_DOSFS_FFS;
+static const uint8_t FS_TYPE_OFS_SWIFT      = ADF_DOSFS_OFS;
+static const uint8_t FS_TYPE_FFS_SWIFT      = ADF_DOSFS_FFS;
+static const uint8_t FS_TYPE_INTL_SWIFT     = ADF_DOSFS_INTL;
+static const uint8_t FS_TYPE_DIRCACHE_SWIFT = ADF_DOSFS_DIRCACHE;
 
 static const int HT_SIZE_SWIFT = 72;
+static const uint32_t MAX_NAME_LEN_SWIFT = ADF_MAX_NAME_LEN;
 
 #endif /* ADF_SWIFT_BRIDGE_CONSTANTS_H */

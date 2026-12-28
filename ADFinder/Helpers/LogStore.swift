@@ -29,26 +29,29 @@ struct LogEntry: Identifiable, Equatable {
     }
 }
 
-
 @Observable
 @MainActor
 class LogStore {
     static let shared = LogStore()
+    static let maxMessages = 2_000
+
     private(set) var messages: [LogEntry] = []
-    
+
     var fullLogAsText: String {
         messages.map { "\($0.formattedTimestamp) \($0.text)" }.joined(separator: "\n")
     }
-    
+
     private init() {}
-    
+
     func add(message: String) {
         let cleanedMessage = message.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !cleanedMessage.isEmpty {
-            messages.append(LogEntry(text: cleanedMessage))
+        guard !cleanedMessage.isEmpty else { return }
+        messages.append(LogEntry(text: cleanedMessage))
+        if messages.count > Self.maxMessages {
+            messages.removeFirst(messages.count - Self.maxMessages)
         }
     }
-    
+
     func clear() {
         messages.removeAll()
     }

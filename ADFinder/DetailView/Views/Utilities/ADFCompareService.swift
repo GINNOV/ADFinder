@@ -46,6 +46,29 @@ struct ComparisonResult {
     let destBootBlock: AdfBootBlock?
     let sourceRootBlock: AdfRootBlock?
     let destRootBlock: AdfRootBlock?
+    let sourceGeometry: DiskGeometry
+    let destGeometry: DiskGeometry
+}
+
+struct DiskGeometry: Equatable {
+    let cylinders: Int
+    let heads: Int
+    let sectors: Int
+
+    static func inferred(fromByteCount byteCount: Int, sectorSize: Int = 512) -> DiskGeometry {
+        let totalSectors = byteCount / sectorSize
+        switch totalSectors {
+        case 1760: // Standard DD Amiga floppy (880 KB)
+            return DiskGeometry(cylinders: 80, heads: 2, sectors: 11)
+        case 3520: // Standard HD Amiga floppy (1.76 MB)
+            return DiskGeometry(cylinders: 80, heads: 2, sectors: 22)
+        default:
+            // Standard HDF geometry: 1 head, 32 sectors/track
+            let sectorsPerTrack = 32
+            let cylinders = max(1, totalSectors / sectorsPerTrack)
+            return DiskGeometry(cylinders: cylinders, heads: 1, sectors: sectorsPerTrack)
+        }
+    }
 }
 
 
@@ -59,34 +82,30 @@ class ADFCompareService {
     
     /// Loads data from a URL for either the source or destination disk.
     func load(url: URL, for target: Target) -> Bool {
-        print("ADFCompareService: Attempting to load URL: \(url.path) for target: \(target)")
-        // Securely access the file's data.
         let didStartAccessing = url.startAccessingSecurityScopedResource()
         defer {
             if didStartAccessing {
                 url.stopAccessingSecurityScopedResource()
-                print("ADFCompareService: Stopped accessing security-scoped resource.")
             }
         }
-        
-        
+
         let data: Data
         do {
             data = try Data(contentsOf: url)
-            print("ADFCompareService: Successfully loaded \(data.count) bytes.")
         } catch {
-            print("ADFCompareService: FAILED to load data from URL. Error: \(error.localizedDescription)")
+            Task { @MainActor in
+                LogStore.shared.add(message: "ADFCompareService: Failed to load \(url.lastPathComponent): \(error.localizedDescription)")
+            }
             return false
         }
-        
+
         switch target {
         case .source:
             self.sourceData = data
         case .destination:
             self.destinationData = data
         }
-        
-        // Clear previous results when a file changes.
+
         self.comparisonResult = nil
         return true
     }
@@ -156,26 +175,35 @@ class ADFCompareService {
             sourceBootBlock: sourceBoot,
             destBootBlock: destBoot,
             sourceRootBlock: sourceRoot,
-            destRootBlock: destRoot
+            destRootBlock: destRoot,
+            sourceGeometry: DiskGeometry.inferred(fromByteCount: sourceData.count, sectorSize: sectorSize),
+            destGeometry: DiskGeometry.inferred(fromByteCount: destinationData.count, sectorSize: sectorSize)
         )
-        print("ADFCompareService.compare: Comparison finished.")
     }
-    
-    private func parseBootBlock(from data: Data) -> AdfBootBlock? {
+
+    internal func parseBootBlock(from data: Data) -> AdfBootBlock? {
+        guard data.count >= MemoryLayout<AdfBootBlock>.size else { return nil }
         var boot = AdfBootBlock()
         let result = data.withUnsafeBytes { ptr -> ADF_RETCODE in
             guard let baseAddress = ptr.baseAddress else { return ADF_RC_ERROR }
-            return parse_boot_block(baseAddress.assumingMemoryBound(to: UInt8.self), &boot)
+            return parse_boot_block(baseAddress.assumingMemoryBound(to: UInt8.self), ptr.count, &boot)
         }
         return result == ADF_RC_OK ? boot : nil
     }
-    
-    private func parseRootBlock(from data: Data, bootBlock: AdfBootBlock?) -> AdfRootBlock? {
-        guard let boot = bootBlock else { return nil }
+
+    internal func parseRootBlock(from data: Data, bootBlock: AdfBootBlock?) -> AdfRootBlock? {
+        guard let boot = bootBlock, boot.rootBlock >= 0 else { return nil }
         var root = AdfRootBlock()
+        let sector = UInt32(boot.rootBlock)
         let result = data.withUnsafeBytes { ptr -> ADF_RETCODE in
             guard let baseAddress = ptr.baseAddress else { return ADF_RC_ERROR }
-            return parse_root_block(baseAddress.assumingMemoryBound(to: UInt8.self), UInt32(sectorSize), UInt32(boot.rootBlock), &root)
+            return parse_root_block(
+                baseAddress.assumingMemoryBound(to: UInt8.self),
+                ptr.count,
+                UInt32(sectorSize),
+                sector,
+                &root
+            )
         }
         return result == ADF_RC_OK ? root : nil
     }

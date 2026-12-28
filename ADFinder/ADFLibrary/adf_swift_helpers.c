@@ -13,6 +13,7 @@
 #include "adf_blk.h"
 #include "adf_err.h"
 #include "adf_file.h"
+#include "adf_bitm.h"
 #include "adf_raw.h"
 #include <stddef.h>
 #include <pthread.h>
@@ -84,15 +85,25 @@ ADF_RETCODE create_blank_adf_c(const char* path, const char* volName, uint8_t fs
 }
 
 ADF_RETCODE create_blank_hdf_c(const char* path, const char* volName, uint32_t sizeInMB, uint8_t fsType) {
+    if (!path || !volName || sizeInMB == 0) {
+        return ADF_RC_ERROR;
+    }
+
     char* mutablePath = strdup(path);
     if (!mutablePath) { return ADF_RC_MALLOC; }
 
     // Standard HDF geometry: 1 head, 32 sectors per track.
-    // Cylinders are calculated based on the desired size.
+    // Cylinders are calculated in 64-bit arithmetic to prevent 32-bit overflow.
     uint32_t heads = 1;
     uint32_t sectors = 32;
-    uint32_t bytesPerCylinder = heads * sectors * 512;
-    uint32_t cylinders = (sizeInMB * 1024 * 1024) / bytesPerCylinder;
+    uint64_t bytesPerCylinder = (uint64_t)heads * (uint64_t)sectors * 512ULL;
+    uint64_t totalBytes = (uint64_t)sizeInMB * 1024ULL * 1024ULL;
+    uint64_t cylinders64 = totalBytes / bytesPerCylinder;
+    if (cylinders64 == 0 || cylinders64 > UINT32_MAX) {
+        free(mutablePath);
+        return ADF_RC_ERROR;
+    }
+    uint32_t cylinders = (uint32_t)cylinders64;
 
     struct AdfDevice *device = adfDevCreate("dump", mutablePath, cylinders, heads, sectors);
     free(mutablePath);
@@ -130,7 +141,7 @@ ADF_RETCODE add_file_to_adf_c(
     const uint8_t* buffer,
     uint32_t bufferSize
 ) {
-    if (!vol || !amigaPath || !buffer) {
+    if (!vol || !amigaPath || (bufferSize > 0 && !buffer)) {
         return ADF_RC_NULLPTR;
     }
 
@@ -138,16 +149,66 @@ ADF_RETCODE add_file_to_adf_c(
     if (!file) {
         return ADF_RC_ERROR;
     }
-    
-    uint32_t bytesWritten = adfFileWrite(file, bufferSize, buffer);
-    
+
+    uint32_t bytesWritten = 0;
+    if (bufferSize > 0) {
+        bytesWritten = adfFileWrite(file, bufferSize, buffer);
+    }
+
     adfFileClose(file);
-    
+
     if (bytesWritten != bufferSize) {
         return ADF_RC_VOLFULL;
     }
-    
+
     return ADF_RC_OK;
+}
+
+ADF_RETCODE remove_entry_safe_c(
+    struct AdfVolume* vol,
+    ADF_SECTNUM parentSector,
+    const char* name
+) {
+    if (!vol || !name) {
+        return ADF_RC_NULLPTR;
+    }
+
+    struct AdfEntryBlock entry;
+    ADF_SECTNUM entrySector = adfGetEntryBlock(vol, parentSector, name, &entry);
+    if (entrySector <= 0) {
+        return ADF_RC_ERROR;
+    }
+
+    // Workaround for ADFlib 0.10.7 bug where adfGetFileBlocks() treats 0 data blocks
+    // (byteSize == 0) as ADF_RC_MALLOC inside adfRemoveEntry().
+    if (entry.secType == ADF_ST_FILE && entry.byteSize == 0) {
+        if (adfCountFreeBlocks(vol) > 0) {
+            ADF_SECTNUM savedDir = vol->curDirPtr;
+            vol->curDirPtr = parentSector;
+            if ((entry.access & ADF_ACCMASK_W) != 0) {
+                adfSetEntryAccess(vol, parentSector, name, entry.access & ~ADF_ACCMASK_W);
+            }
+            struct AdfFile* file = adfFileOpen(vol, name, ADF_FILE_MODE_WRITE);
+            if (file) {
+                uint8_t dummy = 0;
+                (void)adfFileWrite(file, 1, &dummy);
+                adfFileClose(file);
+            }
+            vol->curDirPtr = savedDir;
+            return adfRemoveEntry(vol, parentSector, name);
+        } else {
+            // Disk has 0 free blocks: adfRemoveEntry unlinks from hashTable before hitting
+            // ADF_RC_MALLOC in adfFreeFileBlocks, so finish freeing the header block + bitmap.
+            ADF_RETCODE rc = adfRemoveEntry(vol, parentSector, name);
+            if (rc == ADF_RC_MALLOC) {
+                adfSetBlockFree(vol, entrySector);
+                return adfUpdateBitmap(vol);
+            }
+            return rc;
+        }
+    }
+
+    return adfRemoveEntry(vol, parentSector, name);
 }
 
 
@@ -227,45 +288,101 @@ uint32_t adf_runtime_cleanup_count(void) { return adf_runtime_cleanups; }
 const char* adf_compiled_version(void) { return ADFLIB_VERSION; }
 
 
-ADF_RETCODE parse_boot_block(const uint8_t* data, struct AdfBootBlock* boot) {
+ADF_RETCODE parse_boot_block(const uint8_t* data, size_t data_len, struct AdfBootBlock* boot) {
     if (!data || !boot) return ADF_RC_NULLPTR;
-    
+    if (data_len < sizeof(struct AdfBootBlock)) return ADF_RC_ERROR;
+
     // 1. Calculate the checksum from the original big-endian data buffer.
     uint32_t calculated_sum = adfBootSum(data);
-    
+
     // 2. Copy the raw bytes into the struct.
     memcpy(boot, data, sizeof(struct AdfBootBlock));
-    
+
     // 3. Swap the entire struct to host byte order (little-endian).
     adfSwapEndian((uint8_t*)boot, ADF_SWBL_BOOT);
-    
-    // 4. Compare the now host-ordered checksum from the struct with the
-    //    checksum calculated from the original big-endian buffer.
+
+    // 4. Verify DOS magic and checksum.
+    if (strncmp("DOS", boot->dosType, 3) != 0) {
+        return ADF_RC_ERROR;
+    }
     if (boot->checkSum != calculated_sum) {
         return ADF_RC_BLOCKSUM;
     }
-    
+
     return ADF_RC_OK;
 }
 
-ADF_RETCODE parse_root_block(const uint8_t* adf_data, uint32_t block_size, uint32_t root_block_sector, struct AdfRootBlock* root) {
+ADF_RETCODE parse_root_block(
+    const uint8_t* adf_data,
+    size_t data_len,
+    uint32_t block_size,
+    uint32_t root_block_sector,
+    struct AdfRootBlock* root
+) {
     if (!adf_data || !root) return ADF_RC_NULLPTR;
-    
-    const uint8_t* root_block_ptr = adf_data + (root_block_sector * block_size);
-    
+    if (block_size < sizeof(struct AdfRootBlock)) return ADF_RC_ERROR;
+
+    uint64_t offset = (uint64_t)root_block_sector * (uint64_t)block_size;
+    if (offset > (uint64_t)data_len || ((uint64_t)data_len - offset) < sizeof(struct AdfRootBlock)) {
+        return ADF_RC_ERROR;
+    }
+
+    const uint8_t* root_block_ptr = adf_data + (size_t)offset;
+
     // 1. Calculate checksum from the original big-endian data block.
     uint32_t calculated_sum = adfNormalSum(root_block_ptr, offsetof(struct AdfRootBlock, checkSum), sizeof(struct AdfRootBlock));
-    
+
     // 2. Copy the data into the root struct.
     memcpy(root, root_block_ptr, sizeof(struct AdfRootBlock));
-    
+
     // 3. Swap the struct to host byte order.
     adfSwapEndian((uint8_t*)root, ADF_SWBL_ROOT);
-    
-    // 4. Compare the now host-ordered checksum with the calculated one.
+
+    // 4. Validate block type, secondary type, and checksum.
+    if (root->type != ADF_T_HEADER || root->secType != ADF_ST_ROOT) {
+        return ADF_RC_ERROR;
+    }
     if (root->checkSum != calculated_sum) {
         return ADF_RC_BLOCKSUM;
     }
-    
+
+    return ADF_RC_OK;
+}
+
+ADF_RETCODE inspect_volume_bootblock(
+    struct AdfVolume* vol,
+    struct AdfBootBlock* boot,
+    bool* has_bootcode,
+    bool* has_valid_checksum
+) {
+    if (!vol || !boot || !has_bootcode || !has_valid_checksum) {
+        return ADF_RC_NULLPTR;
+    }
+    *has_bootcode = false;
+    *has_valid_checksum = false;
+
+    uint8_t raw[sizeof(struct AdfBootBlock)];
+    ADF_RETCODE rc = adfVolReadBlock(vol, 0, raw);
+    if (rc != ADF_RC_OK) return rc;
+    rc = adfVolReadBlock(vol, 1, raw + ADF_LOGICAL_BLOCK_SIZE);
+    if (rc != ADF_RC_OK) return rc;
+
+    uint32_t calculated_sum = adfBootSum(raw);
+    memcpy(boot, raw, sizeof(struct AdfBootBlock));
+    adfSwapEndian((uint8_t*)boot, ADF_SWBL_BOOT);
+
+    if (strncmp("DOS", boot->dosType, 3) != 0) {
+        return ADF_RC_ERROR;
+    }
+
+    bool non_zero_code = false;
+    for (size_t i = 0; i < sizeof(boot->data); i++) {
+        if (boot->data[i] != 0) {
+            non_zero_code = true;
+            break;
+        }
+    }
+    *has_bootcode = non_zero_code;
+    *has_valid_checksum = (boot->checkSum == calculated_sum);
     return ADF_RC_OK;
 }

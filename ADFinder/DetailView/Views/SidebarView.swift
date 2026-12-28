@@ -12,13 +12,12 @@ struct SidebarView: View {
     @Bindable var adfService: ADFService
     @Bindable var recentFilesService: RecentFilesService
     @Binding var selectedFile: URL?
-    
-    @State private var showingFileImporter = false
-    
+    @Binding var showingFileImporter: Bool
+
     private var currentPathString: String {
         (adfService.currentVolumeName ?? "No Volume") + ":" + (adfService.currentPath.isEmpty ? "" : adfService.currentPath.joined(separator: "/"))
     }
-    
+
     var body: some View {
         VStack(alignment: .leading) {
             HStack(alignment: .center) {
@@ -28,18 +27,16 @@ struct SidebarView: View {
                     .frame(width: 256, height: 256)
             }
             .padding(.bottom)
-            
+
             // --- Custom Split Button ---
             HStack(spacing: 0) {
-                // Main button area
                 Button(action: { showingFileImporter = true }) {
                     Text("Open Disk...")
                         .frame(maxWidth: .infinity, alignment: .center)
                 }
-                .buttonStyle(.plain) // Removes default button styling
+                .buttonStyle(.plain)
                 .padding(.horizontal, 12)
 
-                // Menu area
                 Menu {
                     if !recentFilesService.recentFiles.isEmpty {
                         Section(header: Text("Open Recent")) {
@@ -57,15 +54,14 @@ struct SidebarView: View {
                         .frame(maxHeight: .infinity)
                         .padding(.horizontal, 10)
                 }
-                .menuStyle(.borderlessButton) // Removes button styling from the menu trigger
+                .menuStyle(.borderlessButton)
             }
-            .frame(maxWidth: .infinity, minHeight: 36) // Set a fixed height for the whole component
+            .frame(maxWidth: .infinity, minHeight: 36)
             .background(Color.accentColor)
             .foregroundColor(.white)
             .cornerRadius(8)
             .padding(.bottom)
             // --- End Custom Split Button ---
-
 
             if selectedFile != nil {
                 Text("Disk file:")
@@ -82,10 +78,16 @@ struct SidebarView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.bottom, 5)
+                if adfService.isReadOnly {
+                    Label("Read-Only", systemImage: "lock.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.orange)
+                        .padding(.bottom, 4)
+                }
             }
-            
+
             Spacer()
-            
+
             if selectedFile != nil {
                 DiskInfoView(adfService: adfService)
                     .padding(.top)
@@ -103,11 +105,8 @@ struct SidebarView: View {
                 guard let url = urls.first else { return }
                 selectedFile = url
             case .failure(let error):
-                print("Failed to select file: \(error.localizedDescription)")
+                LogStore.shared.add(message: "SidebarView: Failed to select file: \(error.localizedDescription)")
             }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .openAdfFile)) { _ in
-            showingFileImporter = true
         }
     }
 }

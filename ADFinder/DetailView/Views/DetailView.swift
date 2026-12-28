@@ -20,7 +20,12 @@ struct DetailView: View {
     @State var selectedEntryIDs: Set<AmigaEntry.ID> = []
     @State private var sortedEntries: [AmigaEntry] = []
     @State private var entryLookup: [AmigaEntry.ID: AmigaEntry] = [:]
-    
+    @State private var sortTask: Task<Void, Never>?
+
+    /// Tracks a newly created temporary blank disk URL that is already mounted by `createNewBlankADF`/`HDF`
+    /// so `onChange(of: selectedFile)` does not mount it a second time or add it to Recent Files.
+    @State var alreadyMountedTempURL: URL?
+
     // MARK: - Advanced Selection Handling State
     @State private var isProcessingSelection = false
     @State private var selectionUpdateTask: Task<Void, Never>?
@@ -35,14 +40,13 @@ struct DetailView: View {
     @State var newHDFConfig: NewHDFDialogConfig?
     @State var setPermissionsConfig: SetPermissionsDialogConfig?
     @State var forceFlag: Bool = false
-    @State var showingAboutView = false
-    @State var showingWhatsnewView = false
     @State var showingFileViewer = false
     @State var selectedEntryForView: AmigaEntry?
     @State var fileContentData: Data?
     @State var showingTextViewer = false
     @State var selectedEntryForTextEdit: AmigaEntry?
     @State var textFileContent: String = ""
+    @State var textSaveErrorMessage: String?
     @State private var showingFileImporter = false
     @State var isLoadingFileContent = false
     @State var loadingTask: Task<Void, Never>?
@@ -51,42 +55,37 @@ struct DetailView: View {
     @State var showingFileExporter = false
     @State var adfDocumentToSave: ADFDocument?
     @State var quickLookHelper = QuickLookHelper()
-    
+
     // MARK: - Computed Properties
     var selectedEntries: [AmigaEntry] {
-        // Use the lookup dictionary for O(1) access per item
-        return selectedEntryIDs.compactMap { entryLookup[$0] }
+        selectedEntryIDs.compactMap { entryLookup[$0] }
     }
-    
+
     private var currentContentType: UTType {
         adfService.currentImageKind == .hdf ? ContentView.hdfUType : ContentView.adfUType
     }
-    
+
     private var defaultSaveName: String {
         let base = adfService.volumeLabel.isEmpty ? "Disk" : adfService.volumeLabel
         let ext  = adfService.currentImageKind == .hdf ? "hdf" : "adf"
         return base.replacingOccurrences(of: "[:/\\?%*|\"<>]", with: "_", options: .regularExpression) + ".\(ext)"
     }
-    
+
     // MARK: - Custom Selection Binding
-    // This is the core of the advanced solution. It intercepts selection changes from the List.
     private var customSelectionBinding: Binding<Set<AmigaEntry.ID>> {
         Binding(
             get: { selectedEntryIDs },
             set: { newSelection in
-                // For large changes, use our custom chunking processor.
                 if abs(newSelection.count - selectedEntryIDs.count) > 50 {
                     self.processLargeSelectionChange(newSelection)
                 } else {
-                    // For small changes, update directly for immediate feedback.
                     self.selectedEntryIDs = newSelection
                 }
             }
         )
     }
-    
+
     // MARK: - Actions Closure
-    // This connects the UI to the real methods in the FileHandlers extension.
     var detailActions: DetailToolbar.Actions {
         .init(
             newADF: {
@@ -150,6 +149,7 @@ struct DetailView: View {
                     showAlert(message: "Please select exactly one file to view as text.")
                 }
             },
+            quickLook: triggerQuickLookForSelection,
             export: exportSelectedItems,
             rename: {
                 if selectedEntries.count == 1, let entry = selectedEntries.first {
@@ -170,30 +170,46 @@ struct DetailView: View {
                     deleteEntries(entriesToDelete, force: force)
                 }))
             },
-            about: { showingAboutView = true },
+            about: { openWindow(id: "about-window") },
             showConsole: { openWindow(id: "console-window") },
             showComparator: { openWindow(id: "compare-window") },
             diskDump: {
                 guard let url = selectedFile else { return }
-                let (error, path) = adfService.createDiskDump(fileURL: url)
-                if let error = error { showAlert(message: error) }
-                else if let path = path { showAlert(message: "Disk dump saved to:\n\(path.path)") }
+                isLoadingFileContent = true
+                loadingTask = Task {
+                    let (error, path) = await adfService.createDiskDumpAsync(fileURL: url)
+                    isLoadingFileContent = false
+                    guard !Task.isCancelled else { return }
+                    if let error = error {
+                        showAlert(message: error)
+                    } else if let path = path {
+                        showAlert(message: "Disk dump saved to:\n\(path.path)")
+                    }
+                }
             },
             generateList: {
-                let (error, path) = adfService.generateDirectoryListing()
-                if let error = error { showAlert(message: error) }
-                else if let path = path { showAlert(message: "Directory list saved to:\n\(path.path)") }
+                isLoadingFileContent = true
+                loadingTask = Task {
+                    let (error, path) = await adfService.generateDirectoryListingAsync()
+                    isLoadingFileContent = false
+                    guard !Task.isCancelled else { return }
+                    if let error = error {
+                        showAlert(message: error)
+                    } else if let path = path {
+                        showAlert(message: "Directory list saved to:\n\(path.path)")
+                    }
+                }
             },
             openWithEmulator: openWithEmulator
         )
     }
-    
+
     // MARK: - Body
     var body: some View {
         ZStack {
             mainContent
                 .zIndex(1)
-            
+
             if isProcessingSelection {
                 VStack(spacing: 8) {
                     ProgressView()
@@ -222,31 +238,35 @@ struct DetailView: View {
         }
         .sheet(isPresented: $showingTextViewer) {
             if let entry = selectedEntryForTextEdit {
-                FileTextView(fileName: entry.name, textContent: $textFileContent, onSave: saveTextContent)
+                FileTextView(
+                    fileName: entry.name,
+                    textContent: $textFileContent,
+                    saveErrorMessage: $textSaveErrorMessage,
+                    onSave: saveTextContent
+                )
             }
         }
-        .sheet(isPresented: $showingAboutView) { AboutView() }
-        .sheet(isPresented: $showingWhatsnewView) { WhatsNewView(showWhatsNew: $showingWhatsnewView) }
         .alert("Notice", isPresented: $showingAlert) {
             Button("OK", role: .cancel) { alertMessage = nil }
         } message: {
             Text(alertMessage ?? "An unknown error occurred.")
         }
-        .fileExporter(isPresented: $showingFileExporter, document: adfDocumentToSave, contentType: currentContentType, defaultFilename: defaultSaveName, onCompletion: handleFileExport)
-//        .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [ContentView.adfUType, ContentView.hdfUType], allowsMultipleSelection: true, onCompletion: handleFileImport)
-        .fileImporter(isPresented: $showingFileImporter, allowedContentTypes: [UTType.data], allowsMultipleSelection: true, onCompletion: handleFileImport)
+        .fileExporter(
+            isPresented: $showingFileExporter,
+            document: adfDocumentToSave,
+            contentType: currentContentType,
+            defaultFilename: defaultSaveName,
+            onCompletion: handleFileExport
+        )
+        .fileImporter(
+            isPresented: $showingFileImporter,
+            allowedContentTypes: [UTType.data],
+            allowsMultipleSelection: true,
+            onCompletion: handleFileImport
+        )
         .focusedSceneValue(\.amigaActions, detailActions)
         .focusedSceneValue(\.isFileOpen, selectedFile != nil)
         .focusedSceneValue(\.isEntrySelected, !selectedEntryIDs.isEmpty)
-        .onReceive(NotificationCenter.default.publisher(for: .showAboutWindow)) { _ in showingAboutView = true }
-        .onReceive(NotificationCenter.default.publisher(for: .showWhatsNewWindow)) { _ in showingWhatsnewView = true }
-        .onReceive(NotificationCenter.default.publisher(for: .triggerQuickLook)) { _ in
-            if selectedEntries.count == 1, let entry = selectedEntries.first {
-                showQuickLook(for: entry)
-            } else {
-                showAlert(message: "Please select exactly one file for Quick Look.")
-            }
-        }
         .onChange(of: currentEntries) { _, _ in updateSortedEntries() }
         .onChange(of: sortOrder) { _, _ in updateSortedEntries() }
     }
@@ -258,7 +278,6 @@ struct DetailView: View {
                 WelcomeView()
             } else {
                 FileListView(
-                    // Pass the custom binding to the list view.
                     selectedEntryIDs: customSelectionBinding,
                     sortedEntries: sortedEntries,
                     currentPath: adfService.currentPath,
@@ -267,6 +286,7 @@ struct DetailView: View {
                     showInfoAlert: showInfoAlert,
                     viewFileContent: viewFileContent,
                     viewAsText: viewTextContent,
+                    quickLookAction: triggerQuickLookForSelection,
                     handleMove: handleMove,
                     handleMoveToParent: handleMoveToParent,
                     renameAction: { entry in
@@ -294,13 +314,24 @@ struct DetailView: View {
         }
         .navigationTitle(selectedFile?.lastPathComponent ?? "ADFinder")
         .toolbar {
-            DetailToolbar(selectedFile: $selectedFile, sortOrder: $sortOrder, selectedEntry: selectedEntries.first, actions: detailActions)
+            DetailToolbar(
+                selectedFile: $selectedFile,
+                sortOrder: $sortOrder,
+                selectedEntry: selectedEntries.first,
+                actions: detailActions
+            )
         }
-
         .onDrop(of: [UTType.fileURL], isTargeted: $isDetailViewTargetedForDrop) { providers in
             handleDrop(providers: providers)
         }
-        .overlay(isDetailViewTargetedForDrop ? RoundedRectangle(cornerRadius: 10).stroke(Color.accentColor, lineWidth: 3).background(Color.accentColor.opacity(0.2)).padding(5) : nil)
+        .overlay(
+            isDetailViewTargetedForDrop
+                ? RoundedRectangle(cornerRadius: 10)
+                    .stroke(Color.accentColor, lineWidth: 3)
+                    .background(Color.accentColor.opacity(0.2))
+                    .padding(5)
+                : nil
+        )
         .overlay {
             if isLoadingFileContent {
                 LoadingSpinnerView(isLoading: $isLoadingFileContent, onCancel: {
@@ -312,69 +343,80 @@ struct DetailView: View {
         }
         .onChange(of: selectedFile) { _, newValue in
             if let newFile = newValue {
-                processDroppedURL(newFile)
-                recentFilesService.addRecentFile(newFile)
+                if alreadyMountedTempURL == newFile {
+                    // Already mounted by createNewBlankADF / createNewBlankHDF — just load directory
+                    // without re-mounting or adding the temporary file to Recent Files.
+                    alreadyMountedTempURL = nil
+                    loadDirectoryContents()
+                } else {
+                    processDroppedURL(newFile)
+                }
             } else {
+                adfService.closeADF()
                 currentEntries = []
                 sortedEntries = []
                 entryLookup = [:]
+                selectedEntryIDs = []
             }
         }
     }
-    
+
     // MARK: - Advanced Selection Processing
     private func processLargeSelectionChange(_ newSelection: Set<AmigaEntry.ID>) {
         selectionUpdateTask?.cancel()
         isProcessingSelection = true
-        
+
         selectionUpdateTask = Task { @MainActor in
             let diff = newSelection.symmetricDifference(selectedEntryIDs)
             let batchSize = 100
             var processedCount = 0
-            
+
             var currentSelection = selectedEntryIDs
-            
+
             for itemID in diff {
                 if Task.isCancelled { break }
-                
+
                 if newSelection.contains(itemID) {
                     currentSelection.insert(itemID)
                 } else {
                     currentSelection.remove(itemID)
                 }
-                
+
                 processedCount += 1
                 if processedCount % batchSize == 0 {
                     self.selectedEntryIDs = currentSelection
                     try? await Task.sleep(for: .milliseconds(2))
                 }
             }
-            
+
             if !Task.isCancelled {
                 self.selectedEntryIDs = newSelection
             }
-            
+
             isProcessingSelection = false
         }
     }
-    
+
     // MARK: - Data Handling
     private func updateSortedEntries() {
+        sortTask?.cancel()
         let entries = self.currentEntries
         let order = self.sortOrder
-        
-        Task(priority: .userInitiated) {
-            let sortedResult = await performSort(entries: entries, order: order)
-            let lookupResult = Dictionary(uniqueKeysWithValues: sortedResult.map { ($0.id, $0) })
-            
+
+        sortTask = Task(priority: .userInitiated) {
+            let sortedResult = Self.sortEntries(entries, order: order)
+            guard !Task.isCancelled else { return }
+            let lookupResult = Dictionary(sortedResult.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+
             await MainActor.run {
+                guard !Task.isCancelled else { return }
                 self.sortedEntries = sortedResult
                 self.entryLookup = lookupResult
             }
         }
     }
-    
-    private func performSort(entries: [AmigaEntry], order: SortOrder) async -> [AmigaEntry] {
+
+    private nonisolated static func sortEntries(_ entries: [AmigaEntry], order: SortOrder) -> [AmigaEntry] {
         let directories = entries.filter { $0.type == .directory }
         let files = entries.filter { $0.type != .directory }
 
@@ -395,7 +437,7 @@ struct DetailView: View {
             sortedDirectories = directories.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             sortedFiles = files.sorted { $0.size > $1.size }
         }
-        
+
         return sortedDirectories + sortedFiles
     }
 }

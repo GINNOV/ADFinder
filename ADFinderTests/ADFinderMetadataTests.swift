@@ -2,22 +2,32 @@ import Foundation
 import Testing
 
 struct ADFinderMetadataTests {
-    @Test("HDF document declarations advertise the HDF extension")
-    func hdfDeclarationsAdvertiseHDFExtension() throws {
+    @Test("ADF and HDF UTIs are exported once with consistent archive conformance")
+    func exportedDiskImageUTIsAreConsistent() throws {
         // Given
         let info = try #require(Bundle.main.infoDictionary)
 
         // When
         let exported = try #require(info["UTExportedTypeDeclarations"] as? [[String: Any]])
-        let imported = try #require(info["UTImportedTypeDeclarations"] as? [[String: Any]])
-        let hdfExtensions = (exported + imported)
-            .filter { $0["UTTypeIdentifier"] as? String == "public.retro.hdf" }
-            .compactMap { declaration in
-                let tags = declaration["UTTypeTagSpecification"] as? [String: Any]
-                return tags?["public.filename-extension"] as? [String]
+        let imported = info["UTImportedTypeDeclarations"] as? [[String: Any]] ?? []
+
+        let exportedById = Dictionary(
+            uniqueKeysWithValues: exported.compactMap { decl -> (String, [String: Any])? in
+                guard let id = decl["UTTypeIdentifier"] as? String else { return nil }
+                return (id, decl)
             }
+        )
 
         // Then
-        #expect(hdfExtensions == [["hdf"], ["hdf"]])
+        #expect(imported.isEmpty)
+        let adf = try #require(exportedById["public.retro.adf"])
+        let hdf = try #require(exportedById["public.retro.hdf"])
+
+        let adfTags = try #require(adf["UTTypeTagSpecification"] as? [String: Any])
+        let hdfTags = try #require(hdf["UTTypeTagSpecification"] as? [String: Any])
+        #expect(adfTags["public.filename-extension"] as? [String] == ["adf"])
+        #expect(hdfTags["public.filename-extension"] as? [String] == ["hdf"])
+        #expect(adf["UTTypeConformsTo"] as? [String] == ["public.data", "public.archive"])
+        #expect(hdf["UTTypeConformsTo"] as? [String] == ["public.data", "public.archive"])
     }
 }

@@ -9,12 +9,13 @@ import SwiftUI
 
 struct FileTextView: View {
     let fileName: String
-    
+
     @Binding var textContent: String
+    @Binding var saveErrorMessage: String?
     @Environment(\.dismiss) var dismiss
-    
-    let onSave: () -> Void
-    
+
+    let onSave: () -> Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack {
@@ -22,17 +23,35 @@ struct FileTextView: View {
                     .font(.headline)
                     .padding()
                 Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .padding()
-                Button("Save") {
-                    onSave()
+                Button("Cancel") {
+                    saveErrorMessage = nil
                     dismiss()
+                }
+                .keyboardShortcut(.cancelAction)
+                .padding()
+                Button("Save") {
+                    if onSave() {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut("s", modifiers: .command)
                 .padding()
             }
             .background(.thinMaterial)
+
+            if let errorMessage = saveErrorMessage {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundColor(.red)
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundColor(.red)
+                    Spacer()
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.red.opacity(0.1))
+            }
 
             Divider()
 
