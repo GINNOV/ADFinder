@@ -2,6 +2,32 @@
 
 All notable changes to ADFinder are documented here.
 
+## 1.2.6 — 2026-12-28
+
+- Hardened C/ADFlib boot-block and root-block parsers with buffer bounds and
+  header/root type validation, plus 64-bit HDF cylinder calculation.
+- Scoped `ADFService` per window so multiple open disks no longer interfere,
+  replaced global notification fan-out with focused window actions and
+  dedicated About / What's New windows, and serialized ADFlib I/O off the main
+  thread.
+- Made text saves and file overwrites non-destructive with pre-write
+  validation, rollback on failure, protection-bit/comment preservation, and
+  full 0-byte file support (including a workaround for ADFlib 0.10.7's 0-byte
+  removal bug).
+- Fixed root folder creation on multi-bitmap HDFs, multi-item move-to-parent
+  directory state restoration, row refresh after rename/permission updates,
+  path-traversal sanitization on export/Quick Look, bootblock detection and DOS
+  flag labeling, UTC `coDays` creation dates, ISO-Latin-1 volume rename, and
+  read-only disk mount fallback.
+- Added the `com.apple.security.files.bookmarks.app-scope` entitlement,
+  security-scoped bookmarks in Recent Files, and volume-lifetime security-scoped
+  access.
+- Virtualized `FileHexView` and `ADFCompareView`, fixed dialog/intent edge
+  cases and `Info.plist` UTI consistency, and unified ZIP/DMG signing with
+  preserved entitlements.
+- Expanded `ADFinderTests` to 29 regression tests (verified under Address
+  Sanitizer) and cleaned up standalone `build-support` tests (71/71 passing).
+
 ## 1.2.5 — 2026-07-30
 
 - Rotated to a dedicated ADFinder Sparkle signing key stored in 1Password.
