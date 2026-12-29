@@ -13,6 +13,7 @@ struct SidebarView: View {
     @Bindable var recentFilesService: RecentFilesService
     @Binding var selectedFile: URL?
     @Binding var showingFileImporter: Bool
+    var onSelectPartition: (Int) -> Void = { _ in }
 
     private var currentPathString: String {
         (adfService.currentVolumeName ?? "No Volume") + ":" + (adfService.currentPath.isEmpty ? "" : adfService.currentPath.joined(separator: "/"))
@@ -71,6 +72,23 @@ struct SidebarView: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.bottom, 5)
+                if adfService.partitions.count > 1 {
+                    Text("Partition:")
+                        .font(.headline)
+                    Picker(
+                        "Partition",
+                        selection: Binding(
+                            get: { adfService.activePartitionIndex },
+                            set: { newIndex in onSelectPartition(newIndex) }
+                        )
+                    ) {
+                        ForEach(adfService.partitions) { partition in
+                            Text(partition.displayTitle).tag(partition.id)
+                        }
+                    }
+                    .labelsHidden()
+                    .padding(.bottom, 5)
+                }
                 Text("VOLUME:")
                     .font(.headline)
                 Text(currentPathString)

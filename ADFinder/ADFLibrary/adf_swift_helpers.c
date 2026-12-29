@@ -59,11 +59,14 @@ void adf_set_vol_name(struct AdfVolume* vol, const char* newName) {
     vol->volName = strdup(newName);
 }
 
-ADF_RETCODE create_blank_adf_c(const char* path, const char* volName, uint8_t fsType) {
+ADF_RETCODE create_blank_adf_ex_c(const char* path, const char* volName, uint8_t fsType, bool highDensity) {
+    if (!path || !volName) { return ADF_RC_NULLPTR; }
+
     char* mutablePath = strdup(path);
     if (!mutablePath) { return ADF_RC_MALLOC; }
 
-    struct AdfDevice *device = adfDevCreate("dump", mutablePath, 80, 2, 11);
+    uint32_t sectors = highDensity ? 22 : 11;
+    struct AdfDevice *device = adfDevCreate("dump", mutablePath, 80, 2, sectors);
     free(mutablePath);
     
     if (!device) {
@@ -82,6 +85,10 @@ ADF_RETCODE create_blank_adf_c(const char* path, const char* volName, uint8_t fs
     adfDevClose(device);
     
     return rc;
+}
+
+ADF_RETCODE create_blank_adf_c(const char* path, const char* volName, uint8_t fsType) {
+    return create_blank_adf_ex_c(path, volName, fsType, false);
 }
 
 ADF_RETCODE create_blank_hdf_c(const char* path, const char* volName, uint32_t sizeInMB, uint8_t fsType) {
@@ -131,7 +138,110 @@ ADF_RETCODE install_bootblock_c(struct AdfVolume* vol, const uint8_t* code) {
     if (!vol || !code) {
         return ADF_RC_NULLPTR;
     }
-    return adfVolInstallBootBlock(vol, code);
+    if (!vol->dev || vol->dev->class != ADF_DEVCLASS_FLOP || vol->readOnly) {
+        return ADF_RC_ERROR;
+    }
+
+    struct AdfBootBlock boot;
+    ADF_RETCODE rc = adfReadBootBlock(vol, &boot);
+    if (rc != ADF_RC_OK) {
+        return rc;
+    }
+
+    // Use the volume's actual root block sector (880 for DD, 1760 for HD).
+    boot.rootBlock = adfVolCalcRootBlk(vol);
+    memcpy(boot.data, code + 12, sizeof(boot.data));
+
+    rc = adfWriteBootBlock(vol, &boot);
+    if (rc != ADF_RC_OK) {
+        return rc;
+    }
+
+    vol->bootCode = true;
+    return ADF_RC_OK;
+}
+
+ADF_RETCODE read_raw_bootblock_c(struct AdfVolume* vol, uint8_t* out_buf, size_t out_len) {
+    if (!vol || !out_buf) {
+        return ADF_RC_NULLPTR;
+    }
+    if (out_len < ADF_LOGICAL_BLOCK_SIZE * 2) {
+        return ADF_RC_ERROR;
+    }
+    ADF_RETCODE rc = adfVolReadBlock(vol, 0, out_buf);
+    if (rc != ADF_RC_OK) {
+        return rc;
+    }
+    return adfVolReadBlock(vol, 1, out_buf + ADF_LOGICAL_BLOCK_SIZE);
+}
+
+bool adf_vol_is_floppy(const struct AdfVolume* vol) {
+    return (vol != NULL && vol->dev != NULL && vol->dev->class == ADF_DEVCLASS_FLOP);
+}
+
+int32_t adf_dev_partition_count(const struct AdfDevice* dev) {
+    if (!dev || !dev->volList || dev->nVol <= 0) {
+        return 0;
+    }
+    return (int32_t)dev->nVol;
+}
+
+const char* adf_dev_partition_name(const struct AdfDevice* dev, int32_t index) {
+    if (!dev || !dev->volList || index < 0 || index >= dev->nVol) {
+        return NULL;
+    }
+    struct AdfVolume* vol = dev->volList[index];
+    if (!vol || !vol->volName) {
+        return NULL;
+    }
+    return vol->volName;
+}
+
+uint32_t adf_dev_partition_size_blocks(const struct AdfDevice* dev, int32_t index) {
+    if (!dev || !dev->volList || index < 0 || index >= dev->nVol) {
+        return 0;
+    }
+    struct AdfVolume* vol = dev->volList[index];
+    if (!vol) {
+        return 0;
+    }
+    return adfVolGetSizeInBlocks(vol);
+}
+
+ADF_RETCODE check_volume_integrity_c(struct AdfVolume* vol, struct AdfIntegrityReport* report) {
+    if (!vol || !report) {
+        return ADF_RC_NULLPTR;
+    }
+    memset(report, 0, sizeof(*report));
+
+    report->volume_read_only = vol->readOnly;
+    report->device_read_only = (vol->dev != NULL) ? vol->dev->readOnly : false;
+    report->total_blocks = adfVolGetSizeInBlocks(vol);
+    report->free_blocks = adfCountFreeBlocks(vol);
+    report->used_blocks = (report->total_blocks >= report->free_blocks)
+        ? (report->total_blocks - report->free_blocks)
+        : 0;
+
+    struct AdfBootBlock boot;
+    bool has_code = false;
+    bool checksum_ok = false;
+    if (inspect_volume_bootblock(vol, &boot, &has_code, &checksum_ok) == ADF_RC_OK) {
+        report->bootblock_readable = true;
+        report->bootblock_has_code = has_code;
+        report->bootblock_checksum_valid = checksum_ok;
+    }
+
+    ADF_SECTNUM root_sector = adfVolCalcRootBlk(vol);
+    if (root_sector >= 0) {
+        struct AdfRootBlock root;
+        if (adfReadRootBlock(vol, (uint32_t)root_sector, &root) == ADF_RC_OK) {
+            report->rootblock_readable = true;
+        }
+    }
+
+    report->bitmap_valid = adfVolBitmapIsMarkedValid(vol);
+    report->directory_errors = (uint32_t)adfDirCheck(vol, vol->rootBlock, true);
+    return ADF_RC_OK;
 }
 
 

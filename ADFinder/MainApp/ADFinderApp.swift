@@ -12,18 +12,14 @@ import UniformTypeIdentifiers
 struct ADFinderApp: App {
     @AppStorage("autoEnableTabs") private var autoEnableTabs = false
     @AppStorage("openLastKnownDisk") private var openLastKnownDisk = false
-    @AppStorage("lastVersionPromptedFor") private var lastVersionPromptedFor: String = ""
-    @AppStorage("dontShowWhatsNew") private var dontShowWhatsNew = false
 
     @State private var recentFilesService = RecentFilesService()
     @State private var logStore = LogStore.shared
-
     @StateObject private var updaterController = UpdaterController()
 
     @Environment(\.openWindow) internal var openWindow
     @FocusedValue(\.openDiskAction) private var openDiskAction
-
-    private static var didRunUpdateCheck = false
+    @FocusedValue(\.amigaActions) private var focusedActions
 
     static let adfUType = UTType("public.retro.adf")!
     static let hdfUType = UTType("public.retro.hdf")!
@@ -38,27 +34,46 @@ struct ADFinderApp: App {
         WindowGroup(for: URL.self) { $url in
             ContentView(recentFilesService: recentFilesService, initialURL: url)
                 .environment(logStore)
-                .onAppear {
-                    if !Self.didRunUpdateCheck {
-                        presentWhatsNewIfNeeded()
-                        Self.didRunUpdateCheck = true
-                    }
-                }
         }
         .commands {
             AmigaMenuCommands()
 
             CommandGroup(replacing: .appInfo) {
                 Button("About ADFinder") {
-                    openWindow(id: "about-window")
+                    if let about = focusedActions?.about {
+                        about()
+                    } else {
+                        ModalWindowPresenter.present(title: "About ADFinder") { close in
+                            AboutView(onClose: close)
+                        }
+                    }
                 }
+            }
+
+            CommandGroup(replacing: .appSettings) {
+                Button("Settings…") {
+                    if let settings = focusedActions?.settings {
+                        settings()
+                    } else {
+                        ModalWindowPresenter.present(title: "Settings") { close in
+                            PreferencesView(onClose: close)
+                        }
+                    }
+                }
+                .keyboardShortcut(",", modifiers: .command)
             }
 
             UpdaterCommands(updaterController: updaterController)
 
             CommandGroup(after: .appInfo) {
                 Button("What's new...") {
-                    openWindow(id: "whats-new-window")
+                    if let whatsNew = focusedActions?.whatsNew {
+                        whatsNew()
+                    } else {
+                        ModalWindowPresenter.present(title: "What's New in ADFinder") { close in
+                            WhatsNewView(onClose: close)
+                        }
+                    }
                 }
             }
 
@@ -106,27 +121,7 @@ struct ADFinderApp: App {
         WindowGroup("ADFinder", id: "main") {
             ContentView(recentFilesService: recentFilesService)
                 .environment(logStore)
-                .onAppear {
-                    if !Self.didRunUpdateCheck {
-                        presentWhatsNewIfNeeded()
-                        Self.didRunUpdateCheck = true
-                    }
-                }
         }
-
-        Settings {
-            PreferencesView()
-        }
-
-        Window("About ADFinder", id: "about-window") {
-            AboutView()
-        }
-        .windowResizability(.contentSize)
-
-        Window("What's New in ADFinder", id: "whats-new-window") {
-            WhatsNewView()
-        }
-        .windowResizability(.contentSize)
 
         Window("ADFlib Console", id: "console-window") {
             ConsoleView()
@@ -135,15 +130,6 @@ struct ADFinderApp: App {
 
         Window("ADF Disk Comparator", id: "compare-window") {
             ADFCompareView()
-        }
-    }
-
-    private func presentWhatsNewIfNeeded() {
-        let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
-
-        if !dontShowWhatsNew && currentVersion != lastVersionPromptedFor {
-            lastVersionPromptedFor = currentVersion
-            openWindow(id: "whats-new-window")
         }
     }
 }

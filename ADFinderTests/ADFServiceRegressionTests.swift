@@ -394,4 +394,197 @@ struct ADFServiceRegressionTests {
         #expect(store.messages.count == LogStore.maxMessages)
         store.clear()
     }
+
+    @Test("New text file creation, editing, and duplicate rejection")
+    func createEmptyFileAndEdit() throws {
+        let service = ADFService()
+        let diskURL = try #require(service.createNewBlankADF(volumeName: "NEWFILE", fsType: FS_TYPE_FFS_SWIFT, bootBlockType: .generic))
+        defer {
+            service.closeADF()
+            try? FileManager.default.removeItem(at: diskURL)
+        }
+
+        let (created, createErr) = service.createEmptyFile(name: "Startup-Sequence")
+        #expect(createErr == nil)
+        let entry = try #require(created)
+        #expect(entry.size == 0)
+
+        let (dup, dupErr) = service.createEmptyFile(name: "startup-sequence")
+        #expect(dup == nil)
+        #expect(dupErr != nil)
+
+        #expect(service.writeTextFile(entry: entry, content: "echo Welcome\n") == nil)
+        let updated = try #require(service.listCurrentDirectory().first { $0.name == "Startup-Sequence" })
+        #expect(service.readFileContent(entry: updated) == Data("echo Welcome\n".utf8))
+    }
+
+    @Test("Edit file comment sets, clears, and enforces 79-byte ISO-Latin-1 limit")
+    func setCommentLifecycle() throws {
+        let service = ADFService()
+        let diskURL = try #require(service.createNewBlankADF(volumeName: "CMTTEST", fsType: FS_TYPE_FFS_SWIFT, bootBlockType: .generic))
+        defer {
+            service.closeADF()
+            try? FileManager.default.removeItem(at: diskURL)
+        }
+
+        let (created, _) = service.createEmptyFile(name: "readme.txt")
+        let entry = try #require(created)
+
+        #expect(service.setComment(for: entry, comment: "Amiga note café") == nil)
+        let withComment = try #require(service.listCurrentDirectory().first { $0.name == "readme.txt" })
+        #expect(withComment.comment == "Amiga note café")
+
+        // Over 79 bytes must be rejected.
+        #expect(service.setComment(for: withComment, comment: String(repeating: "x", count: 80)) != nil)
+        // Non-ISO-Latin-1 must be rejected.
+        #expect(service.setComment(for: withComment, comment: "Euro €") != nil)
+
+        // Clearing comment succeeds.
+        #expect(service.setComment(for: withComment, comment: "") == nil)
+        let cleared = try #require(service.listCurrentDirectory().first { $0.name == "readme.txt" })
+        #expect(cleared.comment.isEmpty)
+    }
+
+    @Test("HD floppy creation (1.76 MB) with INTL and DIRCACHE plus bootblock install")
+    func hdFloppyCreationAndBootblock() throws {
+        let service = ADFService()
+        let fsFlags = FS_TYPE_FFS_SWIFT | FS_TYPE_INTL_SWIFT | FS_TYPE_DIRCACHE_SWIFT
+        let hdURL = try #require(service.createNewBlankADF(volumeName: "HDTEST", fsType: fsFlags, bootBlockType: .generic, density: .hd))
+        defer {
+            service.closeADF()
+            try? FileManager.default.removeItem(at: hdURL)
+        }
+
+        #expect(service.diskSizeString == "1760 KB")
+        #expect(service.filesystemType == "FFS INTL DIRCACHE")
+        #expect(!service.isBootable)
+        #expect(service.isFloppyDisk)
+
+        // Install standard AmigaDOS bootblock on existing HD floppy and verify rootBlock stays 1760.
+        #expect(service.installStandardBootBlock() == nil)
+        #expect(service.isBootable)
+        let rawBB = try #require(service.readRawBootBlock())
+        #expect(rawBB.count == 1_024)
+        let comparator = ADFCompareService()
+        let parsedBB = try #require(comparator.parseBootBlock(from: rawBB))
+        #expect(parsedBB.rootBlock == 1_760)
+        // Root block must still be valid and readable after bootblock install.
+        let diskData = try Data(contentsOf: hdURL)
+        #expect(comparator.parseRootBlock(from: diskData, bootBlock: parsedBB) != nil)
+    }
+
+    @Test("Breadcrumb navigation, ancestor move, and recursive disk search preserve path")
+    func breadcrumbSearchAndAncestorMove() async throws {
+        let service = ADFService()
+        let diskURL = try #require(service.createNewBlankADF(volumeName: "NAVTEST", fsType: FS_TYPE_FFS_SWIFT, bootBlockType: .generic))
+        defer {
+            service.closeADF()
+            try? FileManager.default.removeItem(at: diskURL)
+        }
+
+        #expect(service.createDirectory(name: "A", force: false) == nil)
+        #expect(service.navigateToPath(["A"]))
+        #expect(service.createDirectory(name: "B", force: false) == nil)
+        #expect(service.navigateToPath(["A", "B"]))
+
+        let (created, _) = service.createEmptyFile(name: "needle.txt")
+        let entry = try #require(created)
+        #expect(service.setComment(for: entry, comment: "special tag") == nil)
+
+        let byName = await service.searchEntriesAsync(query: "NEEDLE")
+        #expect(byName.count == 1)
+        #expect(byName[0].fullPath == "A/B/needle.txt")
+        #expect(service.currentPath == ["A", "B"])
+
+        let byComment = await service.searchEntriesAsync(query: "special")
+        #expect(byComment.count == 1)
+        #expect(byComment[0].entry.name == "needle.txt")
+
+        // Move directly from A/B to root via ancestor move.
+        #expect(service.moveEntry(entryNameToMove: "needle.txt", toAncestorPath: []) == nil)
+        #expect(service.currentPath == ["A", "B"])
+        #expect(service.listCurrentDirectory().isEmpty)
+
+        #expect(service.navigateToPath([]))
+        #expect(service.listCurrentDirectory().contains { $0.name == "needle.txt" })
+    }
+
+    @Test("Verify disk integrity reports healthy volume, valid bitmap, and 0 errors")
+    func verifyDiskIntegrityClean() async throws {
+        let service = ADFService()
+        let diskURL = try #require(service.createNewBlankADF(volumeName: "CHECKME", fsType: FS_TYPE_FFS_SWIFT, bootBlockType: .amigaDOS))
+        defer {
+            service.closeADF()
+            try? FileManager.default.removeItem(at: diskURL)
+        }
+
+        let report = try #require(await service.verifyDiskIntegrityAsync())
+        #expect(report.isHealthy)
+        #expect(report.directoryErrors == 0)
+        #expect(report.bitmapValid)
+        #expect(report.bootblockReadable)
+        #expect(report.bootblockHasCode)
+        #expect(report.bootblockChecksumValid)
+        #expect(report.rootblockReadable)
+        #expect(report.totalBlocks > 0)
+        #expect(report.readOnlyReason == nil)
+    }
+
+    @Test("Create disk from folder and extract entire disk round-trip")
+    func folderToDiskAndExtractRoundTrip() async throws {
+        let fm = FileManager.default
+        let srcFolder = fm.temporaryDirectory.appendingPathComponent("SrcFolder-\(UUID().uuidString)", isDirectory: true)
+        let subFolder = srcFolder.appendingPathComponent("S", isDirectory: true)
+        let extractDir = fm.temporaryDirectory.appendingPathComponent("Extract-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: subFolder, withIntermediateDirectories: true)
+        try fm.createDirectory(at: extractDir, withIntermediateDirectories: true)
+        try Data("Hello Amiga".utf8).write(to: srcFolder.appendingPathComponent("readme.txt"))
+        try Data("echo boot\n".utf8).write(to: subFolder.appendingPathComponent("Startup-Sequence"))
+
+        let service = ADFService()
+        let (createdURL, createErrors) = await service.createDiskFromFolderAsync(
+            folderURL: srcFolder,
+            volumeName: "FROMDIR",
+            imageKind: .adf,
+            density: .dd,
+            sizeMB: 0,
+            fsType: FS_TYPE_FFS_SWIFT,
+            bootBlockType: .amigaDOS
+        )
+        let diskURL = try #require(createdURL)
+        defer {
+            service.closeADF()
+            try? fm.removeItem(at: srcFolder)
+            try? fm.removeItem(at: extractDir)
+            try? fm.removeItem(at: diskURL)
+        }
+
+        #expect(createErrors.isEmpty)
+        #expect(service.volumeLabel == "FROMDIR")
+        #expect(service.isBootable)
+        #expect(service.partitions.count == 1)
+        #expect(service.selectPartition(0))
+        #expect(!service.selectPartition(99))
+
+        let (exportedRoot, exportErrors) = await service.exportEntireDiskAsync(toDirectory: extractDir)
+        let root = try #require(exportedRoot)
+        #expect(exportErrors.isEmpty)
+        #expect(try Data(contentsOf: root.appendingPathComponent("readme.txt")) == Data("Hello Amiga".utf8))
+        #expect(try Data(contentsOf: root.appendingPathComponent("S/Startup-Sequence")) == Data("echo boot\n".utf8))
+    }
+
+    @Test("AmigaEntry fullProtectionFlags formats all 8 hsparwed bits")
+    func fullProtectionFlagsFormatting() {
+        let entry = AmigaEntry(
+            id: 1,
+            name: "script",
+            type: .file,
+            size: 10,
+            date: Date(),
+            protection: "r-ed",
+            comment: "",
+            protectionBits: FIBF_SCRIPT_SWIFT | FIBF_ARCHIVE_SWIFT | ACCMASK_W_SWIFT
+        )
+        #expect(entry.fullProtectionFlags == "-s-ar-ed")
+    }
 }

@@ -8,12 +8,33 @@
 import SwiftUI
 
 struct InputDialogConfig: Identifiable {
-    let id = UUID(  )
+    let id = UUID()
     let title: String
     let message: String
     let imageName: String
     let prompt: String
     let initialText: String
     let confirmButtonTitle: String
-    let action: (String) -> Void // The action takes the text field's final string value.
+    let allowEmpty: Bool
+    let action: (String) -> Void
+
+    init(
+        title: String,
+        message: String,
+        imageName: String,
+        prompt: String,
+        initialText: String,
+        confirmButtonTitle: String,
+        allowEmpty: Bool = false,
+        action: @escaping (String) -> Void
+    ) {
+        self.title = title
+        self.message = message
+        self.imageName = imageName
+        self.prompt = prompt
+        self.initialText = initialText
+        self.confirmButtonTitle = confirmButtonTitle
+        self.allowEmpty = allowEmpty
+        self.action = action
+    }
 }

@@ -31,6 +31,28 @@ struct ADFinderMetadataTests {
         #expect(hdf["UTTypeConformsTo"] as? [String] == ["public.data", "public.archive"])
     }
 
+    @Test("Document types register ADFinder as an editor for ADF and HDF files")
+    func documentTypesRegisterADFAndHDFHandlers() throws {
+        // Given
+        let info = try #require(Bundle.main.infoDictionary)
+
+        // When
+        let docTypes = try #require(info["CFBundleDocumentTypes"] as? [[String: Any]])
+        var byContentType: [String: [String: Any]] = [:]
+        for docType in docTypes {
+            for uti in (docType["LSItemContentTypes"] as? [String] ?? []) {
+                byContentType[uti] = docType
+            }
+        }
+
+        // Then
+        for uti in ["public.retro.adf", "public.retro.hdf"] {
+            let entry = try #require(byContentType[uti])
+            #expect(entry["CFBundleTypeRole"] as? String == "Editor")
+            #expect(entry["LSHandlerRank"] as? String == "Default")
+        }
+    }
+
     @Test("Sparkle updater configuration is embedded in Info.plist")
     func sparkleUpdaterMetadataIsConfigured() throws {
         // Given

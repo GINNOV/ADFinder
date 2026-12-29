@@ -49,5 +49,6 @@ static const uint8_t FS_TYPE_DIRCACHE_SWIFT = ADF_DOSFS_DIRCACHE;
 
 static const int HT_SIZE_SWIFT = 72;
 static const uint32_t MAX_NAME_LEN_SWIFT = ADF_MAX_NAME_LEN;
+static const uint32_t MAX_COMMENT_LEN_SWIFT = ADF_MAX_COMMENT_LEN;
 
 #endif /* ADF_SWIFT_BRIDGE_CONSTANTS_H */

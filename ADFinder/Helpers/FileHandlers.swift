@@ -127,6 +127,80 @@ extension DetailView {
         }
     }
 
+    func navigateToPath(_ path: [String]) {
+        if adfService.navigateToPath(path) {
+            loadDirectoryContents()
+        } else {
+            showAlert(message: "Could not navigate to selected directory.")
+        }
+    }
+
+    func handleSearchMatchTap(_ match: SearchMatch) {
+        if adfService.navigateToPath(match.directoryPath) {
+            searchScope = .folder
+            searchText = ""
+            searchMatches = []
+            currentEntries = adfService.listCurrentDirectory()
+            selectedEntryIDs = [match.entry.id]
+        } else {
+            showAlert(message: "Could not navigate to '\(match.fullPath)'.")
+        }
+    }
+
+    func handleMoveToAncestor(sourceEntryIDs: Set<AmigaEntry.ID>, targetPath: [String]) {
+        var errors: [String] = []
+        for id in sourceEntryIDs {
+            guard let sourceEntry = currentEntries.first(where: { $0.id == id }) else {
+                errors.append("Could not find source item with ID \(id).")
+                continue
+            }
+            if let errorMessage = adfService.moveEntry(entryNameToMove: sourceEntry.name, toAncestorPath: targetPath) {
+                errors.append("Failed to move \(sourceEntry.name): \(errorMessage)")
+            }
+        }
+        if !errors.isEmpty {
+            showAlert(message: errors.joined(separator: "\n"))
+        }
+        loadDirectoryContents()
+    }
+
+    func makeDragItemProvider(for entry: AmigaEntry) -> NSItemProvider {
+        let provider = NSItemProvider()
+        provider.suggestedName = entry.name
+        let typeIdentifier = (entry.type == .directory ? UTType.folder : UTType.data).identifier
+        let service = adfService
+        let pathSnapshot = adfService.currentPath
+
+        provider.registerFileRepresentation(
+            forTypeIdentifier: typeIdentifier,
+            fileOptions: [],
+            visibility: .all
+        ) { completion in
+            ADFLibSync.ioQueue.async {
+                let dragDir = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ADFinderDragExport-\(UUID().uuidString)", isDirectory: true)
+                do {
+                    try FileManager.default.createDirectory(at: dragDir, withIntermediateDirectories: true)
+                } catch {
+                    completion(nil, false, error)
+                    return
+                }
+                if let exportedURL = service.exportEntryForDrag(entry: entry, pathSnapshot: pathSnapshot, toDirectory: dragDir) {
+                    completion(exportedURL, false, nil)
+                } else {
+                    try? FileManager.default.removeItem(at: dragDir)
+                    completion(nil, false, NSError(
+                        domain: "ADFinderDragExport",
+                        code: 1,
+                        userInfo: [NSLocalizedDescriptionKey: "Could not export '\(entry.name)' for drag-and-drop."]
+                    ))
+                }
+            }
+            return nil
+        }
+        return provider
+    }
+
     func handleDrop(providers: [NSItemProvider]) -> Bool {
         var adfURLsToOpen: [URL] = []
         var itemsToImport: [URL] = []
@@ -142,6 +216,11 @@ extension DetailView {
                     if let error = error {
                         DispatchQueue.main.async { processingErrors.append("Failed to process a dropped item: \(error.localizedDescription)") }
                     }
+                    return
+                }
+
+                // Ignore temporary files originating from our own drag-out exports.
+                if url.path.contains("ADFinderDragExport-") {
                     return
                 }
 
@@ -197,12 +276,113 @@ extension DetailView {
         }
     }
 
-    func createNewAdf(volumeName: String, fsType: UInt8, bootBlockType: BootBlockType) {
-        if let newAdfUrl = adfService.createNewBlankADF(volumeName: volumeName, fsType: fsType, bootBlockType: bootBlockType) {
+    func createNewAdf(volumeName: String, fsType: UInt8, bootBlockType: BootBlockType, density: FloppyDensity = .dd) {
+        if let newAdfUrl = adfService.createNewBlankADF(volumeName: volumeName, fsType: fsType, bootBlockType: bootBlockType, density: density) {
             alreadyMountedTempURL = newAdfUrl
             self.selectedFile = newAdfUrl
         } else {
             showAlert(message: "Failed to create a new blank ADF image.")
+        }
+    }
+
+    func createDiskFromFolder(
+        folderURL: URL,
+        volumeName: String,
+        imageKind: ADFService.ImageKind,
+        density: FloppyDensity,
+        sizeMB: Int,
+        fsType: UInt8,
+        bootBlockType: BootBlockType
+    ) {
+        isLoadingFileContent = true
+        loadingTask = Task {
+            let (url, errors) = await adfService.createDiskFromFolderAsync(
+                folderURL: folderURL,
+                volumeName: volumeName,
+                imageKind: imageKind,
+                density: density,
+                sizeMB: sizeMB,
+                fsType: fsType,
+                bootBlockType: bootBlockType
+            )
+            isLoadingFileContent = false
+            if let url {
+                alreadyMountedTempURL = url
+                self.selectedFile = url
+                if !errors.isEmpty {
+                    showAlert(message: "Disk created with some import warnings:\n\n\(errors.joined(separator: "\n"))")
+                }
+            } else {
+                showAlert(message: "Failed to create disk from folder:\n\(errors.joined(separator: "\n"))")
+            }
+        }
+    }
+
+    func createNewTextFile(name: String) {
+        let (created, error) = adfService.createEmptyFile(name: name)
+        if let error {
+            showAlert(message: "Failed to create file \"\(name)\": \(error)")
+            return
+        }
+        loadDirectoryContents()
+        if let created {
+            selectedEntryIDs = [created.id]
+            selectedEntryForTextEdit = created
+            textFileContent = ""
+            textSaveErrorMessage = nil
+            activeSheet = .textEditor(created)
+        }
+    }
+
+    func presentEditComment(for entry: AmigaEntry) {
+        activeSheet = .input(EditCommentDialogConfig.config(for: entry) { newComment in
+            if let errorMessage = adfService.setComment(for: entry, comment: newComment) {
+                showAlert(message: "Failed to update comment: \(errorMessage)")
+            } else {
+                loadDirectoryContents()
+            }
+        })
+    }
+
+    func presentSetPermissions(for entry: AmigaEntry) {
+        activeSheet = .setPermissions(SetPermissionsDialogConfig(
+            entryName: entry.name,
+            initialBits: entry.protectionBits,
+            action: { newBits in
+                if let errorMsg = adfService.setProtectionBits(for: entry, newBits: newBits) {
+                    showAlert(message: "Failed to set permissions: \(errorMsg)")
+                }
+                loadDirectoryContents()
+            }
+        ))
+    }
+
+    func extractEntireDisk() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.title = "Choose destination folder for full disk extraction"
+        panel.prompt = "Extract Here"
+
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
+            guard response == .OK, let destinationURL = panel.url else { return }
+            self.isLoadingFileContent = true
+            self.loadingTask = Task {
+                let (exportedRoot, errors) = await self.adfService.exportEntireDiskAsync(toDirectory: destinationURL)
+                self.isLoadingFileContent = false
+                if errors.isEmpty, let exportedRoot {
+                    self.showAlert(message: "Disk extracted successfully to:\n\(exportedRoot.path)")
+                } else {
+                    self.showAlert(message: "Disk extraction completed with errors:\n\(errors.joined(separator: "\n"))")
+                }
+            }
+        }
+
+        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
+        } else {
+            handleResponse(panel.runModal())
         }
     }
 
@@ -282,15 +462,13 @@ extension DetailView {
     func viewFileContent(_ entry: AmigaEntry) {
         guard entry.type == .file else { return }
         loadingTask?.cancel()
-        selectedEntryForView = entry
         isLoadingFileContent = true
         loadingTask = Task {
             let data = await adfService.readFileContentAsync(entry: entry)
             guard !Task.isCancelled else { return }
-            self.fileContentData = data
             self.isLoadingFileContent = false
-            if data != nil {
-                self.showingFileViewer = true
+            if let data {
+                self.activeSheet = .hexViewer(fileName: entry.name, data: data)
             } else {
                 self.showAlert(message: "Could not read content for file: \(entry.name)")
             }
@@ -316,7 +494,7 @@ extension DetailView {
             guard !Task.isCancelled else { return }
             self.textFileContent = String(data: data, encoding: .isoLatin1) ?? ""
             self.isLoadingFileContent = false
-            self.showingTextViewer = true
+            self.activeSheet = .textEditor(entry)
         }
     }
 
@@ -393,10 +571,10 @@ extension DetailView {
         panel.message = "The selected items will be exported into the folder you choose."
         panel.prompt = "Export Here"
 
-        panel.begin { response in
+        let handleResponse: (NSApplication.ModalResponse) -> Void = { response in
             guard response == .OK, let destinationURL = panel.url else { return }
-            isLoadingFileContent = true
-            loadingTask = Task {
+            self.isLoadingFileContent = true
+            self.loadingTask = Task {
                 let errorMessages = await self.adfService.exportEntriesAsync(entries: selected, toDirectory: destinationURL)
                 self.isLoadingFileContent = false
                 if errorMessages.isEmpty {
@@ -406,6 +584,12 @@ extension DetailView {
                     self.showAlert(message: "Some exports failed:\n\(errorMessages.joined(separator: "\n"))")
                 }
             }
+        }
+
+        if let hostWindow = NSApp.keyWindow ?? NSApp.mainWindow {
+            panel.beginSheetModal(for: hostWindow, completionHandler: handleResponse)
+        } else {
+            handleResponse(panel.runModal())
         }
     }
 
@@ -417,11 +601,11 @@ extension DetailView {
     }
 
     func showInfoAlert(for entry: AmigaEntry) {
-        self.infoDialogConfig = InfoDialogConfig(entry: entry)
+        self.activeSheet = .info(InfoDialogConfig(entry: entry))
     }
 
     func presentConfirmation(config: ConfirmationConfig) {
         self.forceFlag = false
-        self.confirmationConfig = config
+        self.activeSheet = .confirmation(config)
     }
 }

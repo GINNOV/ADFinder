@@ -22,7 +22,14 @@ struct DetailView: View {
     @State private var entryLookup: [AmigaEntry.ID: AmigaEntry] = [:]
     @State private var sortTask: Task<Void, Never>?
 
-    /// Tracks a newly created temporary blank disk URL that is already mounted by `createNewBlankADF`/`HDF`
+    // MARK: - Search State
+    @State var searchText: String = ""
+    @State var searchScope: FileListSearchScope = .folder
+    @State var searchMatches: [SearchMatch] = []
+    @State var isSearchingDisk: Bool = false
+    @State private var searchTask: Task<Void, Never>?
+
+    /// Tracks a newly created temporary blank disk URL that is already mounted
     /// so `onChange(of: selectedFile)` does not mount it a second time or add it to Recent Files.
     @State var alreadyMountedTempURL: URL?
 
@@ -30,20 +37,52 @@ struct DetailView: View {
     @State private var isProcessingSelection = false
     @State private var selectionUpdateTask: Task<Void, Never>?
 
+    enum ActiveSheet: Identifiable {
+        case confirmation(ConfirmationConfig)
+        case input(InputDialogConfig)
+        case info(InfoDialogConfig)
+        case newADF(NewADFDialogConfig)
+        case newHDF(NewHDFDialogConfig)
+        case createFromFolder
+        case setPermissions(SetPermissionsDialogConfig)
+        case hexViewer(id: UUID = UUID(), fileName: String, data: Data)
+        case textEditor(AmigaEntry)
+        case bootblockManager
+        case diskIntegrity
+        case about
+        case whatsNew
+        case settings
+
+        var id: String {
+            switch self {
+            case .confirmation(let config): return "confirmation-\(config.id.uuidString)"
+            case .input(let config): return "input-\(config.id.uuidString)"
+            case .info(let config): return "info-\(config.id.uuidString)"
+            case .newADF(let config): return "newADF-\(config.id.uuidString)"
+            case .newHDF(let config): return "newHDF-\(config.id.uuidString)"
+            case .createFromFolder: return "createFromFolder"
+            case .setPermissions(let config): return "setPermissions-\(config.id.uuidString)"
+            case .hexViewer(let id, _, _): return "hexViewer-\(id.uuidString)"
+            case .textEditor(let entry): return "textEditor-\(entry.id)-\(entry.name)"
+            case .bootblockManager: return "bootblockManager"
+            case .diskIntegrity: return "diskIntegrity"
+            case .about: return "about"
+            case .whatsNew: return "whatsNew"
+            case .settings: return "settings"
+            }
+        }
+    }
+
+    private static var didRunWhatsNewCheck = false
+
+    @AppStorage("lastVersionPromptedFor") private var lastVersionPromptedFor: String = ""
+    @AppStorage("dontShowWhatsNew") private var dontShowWhatsNew = false
+
     // MARK: - UI State
     @State var alertMessage: String?
     @State var showingAlert = false
-    @State var confirmationConfig: ConfirmationConfig?
-    @State var inputDialogConfig: InputDialogConfig?
-    @State var infoDialogConfig: InfoDialogConfig?
-    @State var newAdfConfig: NewADFDialogConfig?
-    @State var newHDFConfig: NewHDFDialogConfig?
-    @State var setPermissionsConfig: SetPermissionsDialogConfig?
+    @State var activeSheet: ActiveSheet?
     @State var forceFlag: Bool = false
-    @State var showingFileViewer = false
-    @State var selectedEntryForView: AmigaEntry?
-    @State var fileContentData: Data?
-    @State var showingTextViewer = false
     @State var selectedEntryForTextEdit: AmigaEntry?
     @State var textFileContent: String = ""
     @State var textSaveErrorMessage: String?
@@ -89,28 +128,36 @@ struct DetailView: View {
     var detailActions: DetailToolbar.Actions {
         .init(
             newADF: {
-                newAdfConfig = NewADFDialogConfig(action: { volumeName, fsType, bootBlockType in
-                    createNewAdf(volumeName: volumeName, fsType: fsType, bootBlockType: bootBlockType)
-                })
+                activeSheet = .newADF(NewADFDialogConfig(action: { volumeName, fsType, bootBlockType, density in
+                    createNewAdf(volumeName: volumeName, fsType: fsType, bootBlockType: bootBlockType, density: density)
+                }))
             },
             newHDF: {
-                newHDFConfig = NewHDFDialogConfig { volumeName, sizeMB, fsType in
+                activeSheet = .newHDF(NewHDFDialogConfig { volumeName, sizeMB, fsType in
                     createNewHdf(volumeName: volumeName, sizeMB: sizeMB, fsType: fsType)
-                }
+                })
+            },
+            createFromFolder: {
+                activeSheet = .createFromFolder
             },
             saveADF: saveAdf,
             addFile: { showingFileImporter = true },
+            newTextFile: {
+                activeSheet = .input(NewFileDialogConfig.config { fileName in
+                    createNewTextFile(name: fileName)
+                })
+            },
             newFolder: {
-                inputDialogConfig = NewFolderDialogConfig.config { newName in
+                activeSheet = .input(NewFolderDialogConfig.config { newName in
                     createFolder(name: newName)
-                }
+                })
             },
             editVolumeName: {
-                inputDialogConfig = RenameVolumeDialogConfig.config(currentName: adfService.volumeLabel) { newName in
+                activeSheet = .input(RenameVolumeDialogConfig.config(currentName: adfService.volumeLabel) { newName in
                     if let errorMessage = adfService.renameVolume(newName: newName) {
                         showAlert(message: "Failed to rename volume: \(errorMessage)")
                     }
-                }
+                })
             },
             getInfo: {
                 if selectedEntries.count == 1, let entry = selectedEntries.first {
@@ -119,18 +166,16 @@ struct DetailView: View {
                     showAlert(message: "Please select exactly one item to get info.")
                 }
             },
+            editComment: {
+                if selectedEntries.count == 1, let entry = selectedEntries.first {
+                    presentEditComment(for: entry)
+                } else {
+                    showAlert(message: "Please select exactly one item to edit its comment.")
+                }
+            },
             setPermissions: {
                 if selectedEntries.count == 1, let entry = selectedEntries.first {
-                    setPermissionsConfig = SetPermissionsDialogConfig(
-                        entryName: entry.name,
-                        initialBits: entry.protectionBits,
-                        action: { newBits in
-                            if let errorMsg = adfService.setProtectionBits(for: entry, newBits: newBits) {
-                                showAlert(message: "Failed to set permissions: \(errorMsg)")
-                            }
-                            loadDirectoryContents()
-                        }
-                    )
+                    presentSetPermissions(for: entry)
                 } else {
                     showAlert(message: "Please select exactly one item to set permissions.")
                 }
@@ -151,11 +196,12 @@ struct DetailView: View {
             },
             quickLook: triggerQuickLookForSelection,
             export: exportSelectedItems,
+            extractEntireDisk: extractEntireDisk,
             rename: {
                 if selectedEntries.count == 1, let entry = selectedEntries.first {
-                    inputDialogConfig = RenameEntryDialogConfig.config(entry: entry) { newName in
+                    activeSheet = .input(RenameEntryDialogConfig.config(entry: entry) { newName in
                         renameEntry(entry: entry, newName: newName)
-                    }
+                    })
                 } else {
                     showAlert(message: "Please select exactly one item to rename.")
                 }
@@ -170,7 +216,11 @@ struct DetailView: View {
                     deleteEntries(entriesToDelete, force: force)
                 }))
             },
-            about: { openWindow(id: "about-window") },
+            bootblockManager: { activeSheet = .bootblockManager },
+            verifyIntegrity: { activeSheet = .diskIntegrity },
+            about: { activeSheet = .about },
+            whatsNew: { activeSheet = .whatsNew },
+            settings: { activeSheet = .settings },
             showConsole: { openWindow(id: "console-window") },
             showComparator: { openWindow(id: "compare-window") },
             diskDump: {
@@ -225,26 +275,72 @@ struct DetailView: View {
                 .zIndex(100)
             }
         }
-        .confirmationSheet(config: $confirmationConfig, forceFlag: $forceFlag)
-        .inputDialogSheet(config: $inputDialogConfig)
-        .infoDialogSheet(config: $infoDialogConfig)
-        .newAdfDialogSheet(config: $newAdfConfig)
-        .newHdfDialogSheet(config: $newHDFConfig)
-        .setPermissionsDialogSheet(config: $setPermissionsConfig)
-        .sheet(isPresented: $showingFileViewer) {
-            if let entry = selectedEntryForView, let data = fileContentData {
-                FileHexView(fileName: entry.name, data: data)
-            }
-        }
-        .sheet(isPresented: $showingTextViewer) {
-            if let entry = selectedEntryForTextEdit {
+        .sheet(item: $activeSheet, onDismiss: {
+            forceFlag = false
+        }) { sheet in
+            switch sheet {
+            case .confirmation(let item):
+                ActionConfirmationView(
+                    title: item.title,
+                    message: item.message,
+                    imageName: item.imageName,
+                    confirmButtonTitle: item.confirmButtonTitle,
+                    confirmButtonRole: .destructive,
+                    showsForceToggle: item.showsForceToggle,
+                    forceFlag: $forceFlag,
+                    onConfirm: {
+                        item.action(forceFlag)
+                        activeSheet = nil
+                    },
+                    onCancel: {
+                        activeSheet = nil
+                    }
+                )
+            case .input(let item):
+                InputDialogView(config: item)
+            case .info(let item):
+                InfoDialogView(config: item)
+            case .newADF(let item):
+                NewADFDialogView(config: item)
+            case .newHDF(let item):
+                NewHDFDialogView(config: item)
+            case .createFromFolder:
+                CreateDiskFromFolderView { folderURL, volumeName, imageKind, density, sizeMB, fsType, bootBlockType in
+                    createDiskFromFolder(
+                        folderURL: folderURL,
+                        volumeName: volumeName,
+                        imageKind: imageKind,
+                        density: density,
+                        sizeMB: sizeMB,
+                        fsType: fsType,
+                        bootBlockType: bootBlockType
+                    )
+                }
+            case .setPermissions(let item):
+                SetPermissionsDialogView(config: item)
+            case .hexViewer(_, let fileName, let data):
+                FileHexView(fileName: fileName, data: data)
+            case .textEditor(let entry):
                 FileTextView(
                     fileName: entry.name,
                     textContent: $textFileContent,
                     saveErrorMessage: $textSaveErrorMessage,
                     onSave: saveTextContent
                 )
+            case .bootblockManager:
+                BootblockManagerView(adfService: adfService)
+            case .diskIntegrity:
+                DiskIntegrityView(adfService: adfService)
+            case .about:
+                AboutView()
+            case .whatsNew:
+                WhatsNewView()
+            case .settings:
+                PreferencesView()
             }
+        }
+        .onAppear {
+            presentWhatsNewIfNeeded()
         }
         .alert("Notice", isPresented: $showingAlert) {
             Button("OK", role: .cancel) { alertMessage = nil }
@@ -269,6 +365,12 @@ struct DetailView: View {
         .focusedSceneValue(\.isEntrySelected, !selectedEntryIDs.isEmpty)
         .onChange(of: currentEntries) { _, _ in updateSortedEntries() }
         .onChange(of: sortOrder) { _, _ in updateSortedEntries() }
+        .onChange(of: adfService.activePartitionIndex) { _, _ in
+            searchMatches = []
+            loadDirectoryContents()
+        }
+        .onChange(of: searchText) { _, _ in scheduleWholeDiskSearchIfNeeded() }
+        .onChange(of: searchScope) { _, _ in scheduleWholeDiskSearchIfNeeded() }
     }
 
     @ViewBuilder
@@ -279,20 +381,36 @@ struct DetailView: View {
             } else {
                 FileListView(
                     selectedEntryIDs: customSelectionBinding,
+                    sortOrder: $sortOrder,
+                    searchText: $searchText,
+                    searchScope: $searchScope,
+                    volumeName: adfService.currentVolumeName ?? adfService.volumeLabel,
                     sortedEntries: sortedEntries,
+                    searchMatches: searchMatches,
+                    isSearchingDisk: isSearchingDisk,
                     currentPath: adfService.currentPath,
                     goUpDirectory: goUpDirectory,
+                    navigateToPath: navigateToPath,
                     handleEntryTap: handleEntryTap,
+                    handleSearchMatchTap: handleSearchMatchTap,
                     showInfoAlert: showInfoAlert,
                     viewFileContent: viewFileContent,
                     viewAsText: viewTextContent,
                     quickLookAction: triggerQuickLookForSelection,
                     handleMove: handleMove,
                     handleMoveToParent: handleMoveToParent,
+                    handleMoveToAncestor: handleMoveToAncestor,
+                    exportForDrag: makeDragItemProvider,
                     renameAction: { entry in
-                        inputDialogConfig = RenameEntryDialogConfig.config(entry: entry) { newName in
+                        activeSheet = .input(RenameEntryDialogConfig.config(entry: entry) { newName in
                             renameEntry(entry: entry, newName: newName)
-                        }
+                        })
+                    },
+                    editCommentAction: { entry in
+                        presentEditComment(for: entry)
+                    },
+                    setPermissionsAction: { entry in
+                        presentSetPermissions(for: entry)
                     },
                     deleteAction: { entries in
                         if entries.isEmpty {
@@ -304,9 +422,14 @@ struct DetailView: View {
                         }))
                     },
                     newFolderAction: {
-                        inputDialogConfig = NewFolderDialogConfig.config { newName in
+                        activeSheet = .input(NewFolderDialogConfig.config { newName in
                             createFolder(name: newName)
-                        }
+                        })
+                    },
+                    newTextFileAction: {
+                        activeSheet = .input(NewFileDialogConfig.config { fileName in
+                            createNewTextFile(name: fileName)
+                        })
                     }
                 )
                 .refreshable { loadDirectoryContents() }
@@ -342,10 +465,10 @@ struct DetailView: View {
             }
         }
         .onChange(of: selectedFile) { _, newValue in
+            searchText = ""
+            searchMatches = []
             if let newFile = newValue {
                 if alreadyMountedTempURL == newFile {
-                    // Already mounted by createNewBlankADF / createNewBlankHDF — just load directory
-                    // without re-mounting or adding the temporary file to Recent Files.
                     alreadyMountedTempURL = nil
                     loadDirectoryContents()
                 } else {
@@ -358,6 +481,27 @@ struct DetailView: View {
                 entryLookup = [:]
                 selectedEntryIDs = []
             }
+        }
+    }
+
+    // MARK: - Search Scheduling
+    private func scheduleWholeDiskSearchIfNeeded() {
+        searchTask?.cancel()
+        let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard searchScope == .disk, !trimmed.isEmpty, selectedFile != nil else {
+            isSearchingDisk = false
+            searchMatches = []
+            return
+        }
+
+        isSearchingDisk = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled else { return }
+            let matches = await adfService.searchEntriesAsync(query: trimmed)
+            guard !Task.isCancelled else { return }
+            self.searchMatches = matches
+            self.isSearchingDisk = false
         }
     }
 
@@ -436,8 +580,24 @@ struct DetailView: View {
         case .sizeDescending:
             sortedDirectories = directories.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
             sortedFiles = files.sorted { $0.size > $1.size }
+        case .dateAscending:
+            sortedDirectories = directories.sorted { $0.date < $1.date }
+            sortedFiles = files.sorted { $0.date < $1.date }
+        case .dateDescending:
+            sortedDirectories = directories.sorted { $0.date > $1.date }
+            sortedFiles = files.sorted { $0.date > $1.date }
         }
 
         return sortedDirectories + sortedFiles
+    }
+
+    private func presentWhatsNewIfNeeded() {
+        guard !Self.didRunWhatsNewCheck else { return }
+        Self.didRunWhatsNewCheck = true
+        let currentVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0"
+        if !dontShowWhatsNew && currentVersion != lastVersionPromptedFor {
+            lastVersionPromptedFor = currentVersion
+            activeSheet = .whatsNew
+        }
     }
 }

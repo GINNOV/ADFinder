@@ -85,6 +85,9 @@ class ADFService {
 
     private(set) var isADFlibAvailable = false
     private(set) var isReadOnly = false
+    private(set) var isFloppyDisk = false
+    private(set) var partitions: [DiskPartition] = []
+    private(set) var activePartitionIndex: Int = 0
 
     var currentVolumeName: String?
     var currentPath: [String] = []
@@ -155,6 +158,9 @@ class ADFService {
         filesystemType = "N/A"
         isBootable = false
         isReadOnly = false
+        isFloppyDisk = false
+        partitions = []
+        activePartitionIndex = 0
         volumeLabel = "N/A"
         creationDateString = "N/A"
         diskSizeString = "N/A"
@@ -184,15 +190,15 @@ class ADFService {
 
         log("ADFService.openADF: === Starting Mount Process for: \"\(fileURL.path)\" ===")
 
-        let mountOutcome: (mounted: Bool, readOnly: Bool) = ADFLibSync.withLock {
-            if mountLocked(path: fileURL.path, accessMode: ACCESS_MODE_READWRITE_SWIFT) {
-                return (true, false)
+        let mountOutcome: (mounted: Bool, readOnly: Bool, partitions: [DiskPartition]) = ADFLibSync.withLock {
+            if let parts = mountLocked(path: fileURL.path, accessMode: ACCESS_MODE_READWRITE_SWIFT, partitionIndex: 0) {
+                return (true, false, parts)
             }
             log("ADFService.openADF: Read-write mount failed; attempting read-only fallback.")
-            if mountLocked(path: fileURL.path, accessMode: ACCESS_MODE_READONLY_SWIFT) {
-                return (true, true)
+            if let parts = mountLocked(path: fileURL.path, accessMode: ACCESS_MODE_READONLY_SWIFT, partitionIndex: 0) {
+                return (true, true, parts)
             }
-            return (false, false)
+            return (false, false, [])
         }
 
         guard mountOutcome.mounted else {
@@ -203,6 +209,8 @@ class ADFService {
 
         isReadOnly = mountOutcome.readOnly
         volumeBox.isReadOnly = mountOutcome.readOnly
+        partitions = mountOutcome.partitions
+        activePartitionIndex = 0
         currentPath = []
         populateDiskInfo()
 
@@ -211,23 +219,69 @@ class ADFService {
         return true
     }
 
-    private nonisolated func mountLocked(path: String, accessMode: UInt32) -> Bool {
+    func selectPartition(_ index: Int) -> Bool {
+        guard index >= 0 && index < partitions.count else { return false }
+        let outcome: (mounted: Bool, readOnly: Bool) = ADFLibSync.withLock {
+            guard let dev = volumeBox.device else { return (false, false) }
+            if let oldVol = volumeBox.volume {
+                adfVolUnMount(oldVol)
+                volumeBox.volume = nil
+            }
+            if !dev.pointee.readOnly,
+               let rwVol = adfVolMount(dev, Int32(index), AdfAccessMode(rawValue: ACCESS_MODE_READWRITE_SWIFT)) {
+                volumeBox.volume = rwVol
+                volumeBox.isReadOnly = rwVol.pointee.readOnly
+                return (true, rwVol.pointee.readOnly)
+            }
+            if let roVol = adfVolMount(dev, Int32(index), AdfAccessMode(rawValue: ACCESS_MODE_READONLY_SWIFT)) {
+                volumeBox.volume = roVol
+                volumeBox.isReadOnly = true
+                return (true, true)
+            }
+            return (false, false)
+        }
+        guard outcome.mounted else {
+            log("ADFService.selectPartition: Failed to mount partition \(index).")
+            return false
+        }
+        activePartitionIndex = index
+        isReadOnly = outcome.readOnly
+        currentPath = []
+        populateDiskInfo()
+        return true
+    }
+
+    private nonisolated static func readPartitionsLocked(dev: UnsafeMutablePointer<AdfDevice>) -> [DiskPartition] {
+        let count = Int(adf_dev_partition_count(dev))
+        guard count > 0 else { return [] }
+        var list: [DiskPartition] = []
+        list.reserveCapacity(count)
+        for i in 0..<count {
+            let namePtr = adf_dev_partition_name(dev, Int32(i))
+            let name = namePtr.map { String(cString: $0) } ?? "Partition \(i)"
+            let sizeBlocks = adf_dev_partition_size_blocks(dev, Int32(i))
+            list.append(DiskPartition(id: i, name: name, sizeBlocks: sizeBlocks))
+        }
+        return list
+    }
+
+    private nonisolated func mountLocked(path: String, accessMode: UInt32, partitionIndex: Int32) -> [DiskPartition]? {
         let mode = AdfAccessMode(rawValue: accessMode)
         guard let dev = adfDevOpenWithDriver("dump", path, mode) else {
-            return false
+            return nil
         }
         guard adfDevMount(dev) == ADF_RC_OK else {
             adfDevClose(dev)
-            return false
+            return nil
         }
-        guard let vol = adfVolMount(dev, 0, mode) else {
+        guard let vol = adfVolMount(dev, partitionIndex, mode) else {
             adfDevUnMount(dev)
             adfDevClose(dev)
-            return false
+            return nil
         }
         volumeBox.device = dev
         volumeBox.volume = vol
-        return true
+        return Self.readPartitionsLocked(dev: dev)
     }
 
     private func releaseSecurityScopedAccess() {
@@ -249,6 +303,7 @@ class ADFService {
             var freeSizeString: String
             var percentFullString: String
             var isReadOnly: Bool
+            var isFloppyDisk: Bool
         }
 
         let snapshot: Snapshot? = ADFLibSync.withLock {
@@ -345,7 +400,8 @@ class ADFService {
                 usedSizeString: usedSizeStr,
                 freeSizeString: freeSizeStr,
                 percentFullString: percentStr,
-                isReadOnly: vol.pointee.readOnly
+                isReadOnly: vol.pointee.readOnly,
+                isFloppyDisk: adf_vol_is_floppy(vol)
             )
         }
 
@@ -365,6 +421,7 @@ class ADFService {
         self.freeSizeString = snapshot.freeSizeString
         self.percentFullString = snapshot.percentFullString
         self.isReadOnly = snapshot.isReadOnly
+        self.isFloppyDisk = snapshot.isFloppyDisk
     }
 
     internal nonisolated static func describeDosFlags(_ flags: UInt8) -> String {

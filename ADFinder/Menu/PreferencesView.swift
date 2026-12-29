@@ -8,6 +8,9 @@
 import SwiftUI
 
 struct PreferencesView: View {
+    @Environment(\.dismiss) private var dismiss
+    var onClose: (() -> Void)? = nil
+
     @AppStorage("autoEnableTabs") private var autoEnableTabs = false
     @AppStorage("openLastKnownDisk") private var openLastKnownDisk = false
     @AppStorage(DownloadLocationHelper.bookmarkDefaultsKey) private var downloadLocationBookmark: Data?
@@ -53,11 +56,25 @@ struct PreferencesView: View {
                         updateDownloadPath()
                     }
                 }
+
+                Spacer()
+
+                HStack {
+                    Spacer()
+                    Button("Done") {
+                        if let onClose {
+                            onClose()
+                        } else {
+                            dismiss()
+                        }
+                    }
+                    .keyboardShortcut(.cancelAction)
+                }
             }
             .padding(.top, 5)
         }
         .padding(20)
-        .frame(width: 520, height: 300)
+        .frame(width: 520, height: 320)
         .onAppear(perform: updateDownloadPath)
     }
 

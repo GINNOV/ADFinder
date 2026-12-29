@@ -19,19 +19,27 @@ struct DetailToolbar: ToolbarContent {
     struct Actions {
         let newADF: () -> Void
         let newHDF: () -> Void
+        let createFromFolder: () -> Void
         let saveADF: () -> Void
         let addFile: () -> Void
+        let newTextFile: () -> Void
         let newFolder: () -> Void
         let editVolumeName: () -> Void
         let getInfo: () -> Void
+        let editComment: () -> Void
         let setPermissions: () -> Void
         let viewContent: () -> Void
         let viewAsText: () -> Void
         let quickLook: () -> Void
         let export: () -> Void
+        let extractEntireDisk: () -> Void
         let rename: () -> Void
         let delete: () -> Void
+        let bootblockManager: () -> Void
+        let verifyIntegrity: () -> Void
         let about: () -> Void
+        let whatsNew: () -> Void
+        let settings: () -> Void
         let showConsole: () -> Void
         let showComparator: () -> Void
         let diskDump: () -> Void
@@ -137,6 +145,23 @@ struct DetailToolbar: ToolbarContent {
                 Button(action: actions.showComparator) {
                     Label("Compare Disks", systemImage: "arrow.left.and.right.square")
                 }
+                Divider()
+                Button(action: actions.bootblockManager) {
+                    Label("Bootblock Manager…", systemImage: "memorychip")
+                }
+                .disabled(selectedFile == nil)
+                Button(action: actions.verifyIntegrity) {
+                    Label("Verify Disk Integrity…", systemImage: "checkmark.shield")
+                }
+                .disabled(selectedFile == nil)
+                Button(action: actions.extractEntireDisk) {
+                    Label("Extract Entire Disk…", systemImage: "externaldrive.badge.minus")
+                }
+                .disabled(selectedFile == nil)
+                Button(action: actions.createFromFolder) {
+                    Label("Create Disk from Folder…", systemImage: "folder.fill.badge.plus")
+                }
+                Divider()
                 Button(action: actions.diskDump) {
                     Label("Disk Dump", systemImage: "printer.dotmatrix")
                 }

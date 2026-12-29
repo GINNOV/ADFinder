@@ -9,5 +9,5 @@ import Foundation
 
 struct NewADFDialogConfig: Identifiable {
     let id = UUID()
-    let action: (String, UInt8, BootBlockType) -> Void
+    let action: (String, UInt8, BootBlockType, FloppyDensity) -> Void
 }

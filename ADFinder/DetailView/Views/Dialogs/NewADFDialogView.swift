@@ -12,30 +12,42 @@ struct NewADFDialogView: View {
 
     @State private var volumeName: String = "Workbench"
     @State private var fsType: FileSystem = .ffs
+    @State private var density: FloppyDensity = .dd
+    @State private var useIntl: Bool = false
+    @State private var useDirCache: Bool = false
     @State private var selectedBootBlock: BootBlockType = .generic
-    
+
     @Environment(\.dismiss) var dismiss
 
+    private var combinedFsType: UInt8 {
+        var flags: UInt8 = (fsType == .ofs) ? FS_TYPE_OFS_SWIFT : FS_TYPE_FFS_SWIFT
+        if useIntl || useDirCache { flags |= FS_TYPE_INTL_SWIFT }
+        if useDirCache { flags |= FS_TYPE_DIRCACHE_SWIFT }
+        return flags
+    }
+
     var body: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 16) {
             Image(systemName: "opticaldiscdrive.fill")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 60, height: 60)
+                .frame(width: 56, height: 56)
                 .symbolRenderingMode(.hierarchical)
                 .foregroundColor(.accentColor)
 
             Text("Create New Blank ADF")
                 .font(.headline)
 
-            Text("Specify a volume name, filesystem, and boot block for the new disk image.")
-                .multilineTextAlignment(.center)
-                .foregroundColor(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            
             TextField("Volume Name", text: $volumeName)
                 .textFieldStyle(.roundedBorder)
                 .autocorrectionDisabled()
+
+            Picker("Density:", selection: $density) {
+                ForEach(FloppyDensity.allCases) { item in
+                    Text(item.rawValue).tag(item)
+                }
+            }
+            .pickerStyle(.segmented)
 
             Picker("Filesystem:", selection: $fsType) {
                 ForEach(FileSystem.allCases) { fs in
@@ -43,7 +55,19 @@ struct NewADFDialogView: View {
                 }
             }
             .pickerStyle(.radioGroup)
-            
+
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("International mode (INTL)", isOn: $useIntl)
+                    .onChange(of: useIntl) { _, enabled in
+                        if !enabled { useDirCache = false }
+                    }
+                Toggle("Directory cache (DIRCACHE)", isOn: $useDirCache)
+                    .onChange(of: useDirCache) { _, enabled in
+                        if enabled { useIntl = true }
+                    }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             Picker("Boot Block:", selection: $selectedBootBlock) {
                 ForEach(BootBlockType.allCases) { type in
                     Text(type.rawValue).tag(type)
@@ -59,8 +83,7 @@ struct NewADFDialogView: View {
                 .keyboardShortcut(.cancelAction)
 
                 Button(action: {
-                    let fsTypeUInt8 = (fsType == .ofs) ? FS_TYPE_OFS_SWIFT : FS_TYPE_FFS_SWIFT
-                    config.action(volumeName, fsTypeUInt8, selectedBootBlock)
+                    config.action(volumeName, combinedFsType, selectedBootBlock, density)
                     dismiss()
                 }) {
                     Text("Create ADF")
@@ -70,7 +93,7 @@ struct NewADFDialogView: View {
                 .disabled(volumeName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
-        .padding(30)
-        .frame(width: 420)
+        .padding(28)
+        .frame(width: 440)
     }
 }

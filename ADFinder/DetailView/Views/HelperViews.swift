@@ -52,8 +52,8 @@ struct InputDialogView: View {
                         .frame(maxWidth: .infinity)
                 }
                 .keyboardShortcut(.defaultAction)
-                // The confirm button is disabled if the text field is empty.
-                .disabled(inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                // Disable confirm when empty unless the dialog explicitly allows clearing the value.
+                .disabled(!config.allowEmpty && inputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
         }
         .padding(30)
@@ -123,22 +123,39 @@ struct WelcomeView: View {
 struct FileRowView: View {
     let entry: AmigaEntry
     var body: some View {
-        HStack {
-            Image(systemName: iconForEntry(entry.type))
-                .foregroundColor(colorForEntry(entry.type))
-                .fixedSize()
-            
-            Text(entry.name)
-                .lineLimit(1)
-                .truncationMode(.middle)
-            
-            Spacer()
-            
-            if entry.type == .file {
-                Text(entry.sizeFormatted)
-                    .font(.caption)
-                    .foregroundColor(.secondary)
+        HStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: iconForEntry(entry.type))
+                    .foregroundColor(colorForEntry(entry.type))
+                    .fixedSize()
+
+                Text(entry.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
             }
+            .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
+
+            Text(entry.fullProtectionFlags)
+                .font(.system(.caption, design: .monospaced))
+                .foregroundColor(.secondary)
+                .frame(width: 76, alignment: .leading)
+
+            Text(entry.type == .file ? entry.sizeFormatted : "--")
+                .font(.caption.monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 76, alignment: .trailing)
+
+            Text(entry.dateFormatted)
+                .font(.caption.monospacedDigit())
+                .foregroundColor(.secondary)
+                .frame(width: 124, alignment: .leading)
+
+            Text(entry.comment)
+                .font(.caption)
+                .foregroundColor(.secondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .frame(minWidth: 110, maxWidth: 220, alignment: .leading)
         }
         .padding(.horizontal, 8)
         .frame(height: 24)
@@ -252,43 +269,6 @@ private struct ProtectionBitView: View {
         case "s": return isSet ? "Script (Executable Script)" : "Not a Script"
         case "h": return isSet ? "Hold (Load into RAM on boot)" : "Not Hold"
         default: return ""
-        }
-    }
-}
-extension View {
-    func inputDialogSheet(
-        config: Binding<InputDialogConfig?>
-    ) -> some View {
-        self.sheet(item: config) { item in
-            InputDialogView(config: item)
-        }
-    }
-    func infoDialogSheet(
-        config: Binding<InfoDialogConfig?>
-    ) -> some View {
-        self.sheet(item: config) { item in
-            InfoDialogView(config: item)
-        }
-    }
-    func newAdfDialogSheet(
-        config: Binding<NewADFDialogConfig?>
-    ) -> some View {
-        self.sheet(item: config) { item in
-            NewADFDialogView(config: item)
-        }
-    }
-    func newHdfDialogSheet(
-        config: Binding<NewHDFDialogConfig?>
-    ) -> some View {
-        self.sheet(item: config) { item in
-            NewHDFDialogView(config: item)
-        }
-    }
-    func setPermissionsDialogSheet(
-        config: Binding<SetPermissionsDialogConfig?>
-    ) -> some View {
-        self.sheet(item: config) { item in
-            SetPermissionsDialogView(config: item)
         }
     }
 }

@@ -2,6 +2,38 @@
 
 All notable changes to ADFinder are documented here.
 
+## 1.3.0 — 2026-12-29
+
+- Registered `CFBundleDocumentTypes` for `public.retro.adf` (`.adf`) and
+  `public.retro.hdf` (`.hdf`) with `Editor` role and `Default` handler rank so
+  ADFinder appears in Finder's right-click **Open With** menu and accepts files
+  dropped onto the Dock icon; also populated `CFBundleDisplayName` as
+  `ADFinder`.
+- Made all dialogs, alerts, About, What's New, and Settings genuinely modal
+  using a unified `ActiveSheet` presenter and `ModalWindowPresenter` fallback
+  (replacing chained `.sheet` modifiers and non-modal utility windows).
+- Added 10 power-user features:
+  1. Multi-column sortable file table (`Name`, `Flags`, `Size`, `Date`,
+     `Comment`) with full 8-character protection flags (`hsparwed`).
+  2. Clickable breadcrumb path bar with drag-and-drop onto ancestor folders.
+  3. Inline search bar supporting current-folder filtering and recursive
+     whole-disk search.
+  4. New empty text file creation directly inside disk images.
+  5. Filenote/comment editing (ISO-Latin-1, up to 79 bytes).
+  6. HD floppy image creation (80/2/22, 1760 KB) alongside DD floppies, with
+     coupled `INTL`/`DIRCACHE` filesystem toggles.
+  7. Bootblock Manager (inspect, install standard or custom bootblocks using
+     dynamic root-block calculation for DD/HD, and dump bootblocks).
+  8. Multi-partition RDB HDF sidebar picker.
+  9. Disk integrity checker (`check_volume_integrity_c`), create disk from
+     folder, and extract entire disk image.
+  10. Lazy drag-out of files and folders from ADFinder straight to Finder.
+- Fixed ISO-Latin-1 decoding of Amiga entry names and comments in directory
+  listings.
+- Ignored `__pycache__/` and `*.pyc` and removed previously tracked bytecode
+  files from `build-support/adflib/`.
+- Expanded `ADFinderTests` to 38 tests (verified under Address Sanitizer).
+
 ## 1.2.7 — 2026-12-28
 
 - Unified Sparkle update checking with the other Amiga tools (`@MainActor`

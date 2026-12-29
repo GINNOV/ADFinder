@@ -9,6 +9,7 @@ import SwiftUI
 
 struct WhatsNewView: View {
     @Environment(\.dismiss) private var dismiss
+    var onClose: (() -> Void)? = nil
     @AppStorage("dontShowWhatsNew") private var dontShowWhatsNew = false
 
     var body: some View {
@@ -20,17 +21,23 @@ struct WhatsNewView: View {
 
             VStack(alignment: .leading, spacing: 15) {
                 FeatureView(
-                    title: "🔍 Quick Look Support",
-                    description: "You can use the spacebar or ⌘Y on files and if you have the right plugin installed, Quick Look will show you the preview. Install IFFViewer for IFF images"
+                    title: "🔎 Rich File Table, Search & Breadcrumbs",
+                    description: "Sort by name, flags, size, date, or comment. Jump or drop items onto breadcrumb folders, and filter the current folder or search the whole disk."
                 )
 
                 FeatureView(
-                    title: "💿 Disk Analysis",
-                    description: "You can now compare two images by sectors. This is useful for checking for data corruption or comparing two versions of an image."
+                    title: "🛡️ Bootblock Manager & Integrity Check",
+                    description: "Inspect, dump, or install standard and custom bootblocks on DD/HD floppies, and verify volume integrity in one click."
                 )
+
                 FeatureView(
-                    title: "🪖 Hard Drive Files",
-                    description: "You can now create Hard Drive files or disks with specific boot blocks."
+                    title: "💿 HD Floppies, Multi-Partition HDFs & Folder Tools",
+                    description: "Create 1.76 MB HD floppies, switch RDB HDF partitions from the sidebar, build disk images from folders, or extract an entire disk."
+                )
+
+                FeatureView(
+                    title: "✨ Drag-Out, Text Files, Filenotes & Open With",
+                    description: "Drag entries straight to Finder, create text files, edit Amiga filenotes, enjoy modal dialogs, and open .adf/.hdf files from Finder's Open With menu."
                 )
             }
 
@@ -40,7 +47,11 @@ struct WhatsNewView: View {
                 Toggle("Don't show this message again", isOn: $dontShowWhatsNew)
                 Spacer()
                 Button("Dismiss") {
-                    dismiss()
+                    if let onClose {
+                        onClose()
+                    } else {
+                        dismiss()
+                    }
                 }
                 .keyboardShortcut(.defaultAction)
             }

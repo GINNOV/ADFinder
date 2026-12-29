@@ -236,4 +236,30 @@ extension ADFService {
         }
         return resultString
     }
+
+    func verifyDiskIntegrityAsync() async -> DiskIntegrityResult? {
+        let box = volumeBox
+        return await ADFLibSync.runOffMain {
+            ADFLibSync.withLock {
+                guard let vol = box.volume else { return nil }
+                var report = AdfIntegrityReport()
+                guard check_volume_integrity_c(vol, &report).rawValue == ADF_RC_OK_SWIFT else {
+                    return nil
+                }
+                return DiskIntegrityResult(
+                    directoryErrors: report.directory_errors,
+                    bitmapValid: report.bitmap_valid,
+                    bootblockReadable: report.bootblock_readable,
+                    bootblockHasCode: report.bootblock_has_code,
+                    bootblockChecksumValid: report.bootblock_checksum_valid,
+                    rootblockReadable: report.rootblock_readable,
+                    totalBlocks: report.total_blocks,
+                    freeBlocks: report.free_blocks,
+                    usedBlocks: report.used_blocks,
+                    volumeReadOnly: report.volume_read_only,
+                    deviceReadOnly: report.device_read_only
+                )
+            }
+        }
+    }
 }

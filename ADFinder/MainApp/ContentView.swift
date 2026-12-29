@@ -29,7 +29,10 @@ struct ContentView: View {
                 adfService: adfService,
                 recentFilesService: recentFilesService,
                 selectedFile: $selectedFile,
-                showingFileImporter: $showingFileImporter
+                showingFileImporter: $showingFileImporter,
+                onSelectPartition: { index in
+                    _ = adfService.selectPartition(index)
+                }
             )
         } detail: {
             DetailView(

@@ -25,16 +25,20 @@ struct AmigaMenuCommands: Commands {
 
                 // MARK: - File Operations
                 Button("New Blank ADF...", action: actions.newADF)
+                Button("New HDF...", action: actions.newHDF)
+                    .keyboardShortcut("n", modifiers: [.command, .shift])
+                Button("Create Disk from Folder…", action: actions.createFromFolder)
                 Button("Save ADF As...", action: actions.saveADF)
                     .disabled(!isFileOpen)
                     .keyboardShortcut("s", modifiers: .command)
-                Button("New HDF...", action: actions.newHDF)
-                    .keyboardShortcut("n", modifiers: [.command, .shift])
                 Divider()
 
                 // MARK: - Item Creation
                 Button("Add File(s)...", action: actions.addFile)
                     .disabled(!isFileOpen)
+                Button("New Text File…", action: actions.newTextFile)
+                    .disabled(!isFileOpen)
+                    .keyboardShortcut("t", modifiers: [.command, .shift])
                 Button("New Folder...", action: actions.newFolder)
                     .disabled(!isFileOpen)
 
@@ -43,10 +47,23 @@ struct AmigaMenuCommands: Commands {
 
                 Divider()
 
+                // MARK: - Disk Utilities
+                Button("Bootblock Manager…", action: actions.bootblockManager)
+                    .disabled(!isFileOpen)
+                Button("Verify Disk Integrity…", action: actions.verifyIntegrity)
+                    .disabled(!isFileOpen)
+                Button("Extract Entire Disk…", action: actions.extractEntireDisk)
+                    .disabled(!isFileOpen)
+
+                Divider()
+
                 // MARK: - Selected Item Operations
                 Button("Get Info", action: actions.getInfo)
                     .disabled(!isEntrySelected)
                     .keyboardShortcut("i", modifiers: .command)
+
+                Button("Edit Comment…", action: actions.editComment)
+                    .disabled(!isEntrySelected)
 
                 Button("Set Permissions...", action: actions.setPermissions)
                     .disabled(!isEntrySelected)

@@ -1,3 +1,5 @@
 .artifacts/
 dist/
 !ADFinder.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
+__pycache__/
+*.pyc

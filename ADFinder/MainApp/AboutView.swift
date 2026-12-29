@@ -9,6 +9,7 @@ import SwiftUI
 
 struct AboutView: View {
     @Environment(\.dismiss) var dismiss
+    var onClose: (() -> Void)? = nil
 
     // These will get the values from your app's Info.plist
     var appVersion: String {
@@ -66,7 +67,11 @@ struct AboutView: View {
             .padding(.bottom)
 
             Button("CLOSE") {
-                dismiss()
+                if let onClose {
+                    onClose()
+                } else {
+                    dismiss()
+                }
             }
             .keyboardShortcut(.cancelAction)
         }

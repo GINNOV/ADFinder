@@ -46,9 +46,30 @@ uint32_t adf_runtime_init_count(void);
 uint32_t adf_runtime_dump_registration_count(void);
 uint32_t adf_runtime_cleanup_count(void);
 const char* adf_compiled_version(void);
+struct AdfIntegrityReport {
+    uint32_t directory_errors;
+    bool bitmap_valid;
+    bool bootblock_readable;
+    bool bootblock_has_code;
+    bool bootblock_checksum_valid;
+    bool rootblock_readable;
+    uint32_t total_blocks;
+    uint32_t free_blocks;
+    uint32_t used_blocks;
+    bool volume_read_only;
+    bool device_read_only;
+};
+
 ADF_RETCODE create_blank_adf_c(const char* path, const char* volName, uint8_t fsType);
+ADF_RETCODE create_blank_adf_ex_c(const char* path, const char* volName, uint8_t fsType, bool highDensity);
 ADF_RETCODE create_blank_hdf_c(const char* path, const char* volName, uint32_t sizeInMB, uint8_t fsType);
 ADF_RETCODE install_bootblock_c(struct AdfVolume* vol, const uint8_t* code);
+ADF_RETCODE read_raw_bootblock_c(struct AdfVolume* vol, uint8_t* out_buf, size_t out_len);
+bool adf_vol_is_floppy(const struct AdfVolume* vol);
+int32_t adf_dev_partition_count(const struct AdfDevice* dev);
+const char* adf_dev_partition_name(const struct AdfDevice* dev, int32_t index);
+uint32_t adf_dev_partition_size_blocks(const struct AdfDevice* dev, int32_t index);
+ADF_RETCODE check_volume_integrity_c(struct AdfVolume* vol, struct AdfIntegrityReport* report);
 ADF_RETCODE add_file_to_adf_c(
     struct AdfVolume* vol,
     const char* amigaPath,

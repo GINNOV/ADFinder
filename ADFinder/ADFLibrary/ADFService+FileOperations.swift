@@ -47,7 +47,11 @@ extension ADFService {
                 let adfEntryOpaquePtr = entryDataVoidPtr.assumingMemoryBound(to: AdfEntry.self)
 
                 let entryNamePtr = get_AdfEntry_name_ptr(adfEntryOpaquePtr)
-                let name = entryNamePtr != nil ? String(cString: entryNamePtr!) : "Invalid Name"
+                let name: String = {
+                    guard let ptr = entryNamePtr else { return "Invalid Name" }
+                    let bytes = UnsafeRawBufferPointer(start: ptr, count: strlen(ptr))
+                    return String(bytes: bytes, encoding: .isoLatin1) ?? String(cString: ptr)
+                }()
 
                 let entryTypeCInt = get_AdfEntry_type(adfEntryOpaquePtr)
                 let type: AmigaEntry.EntryType
@@ -79,7 +83,8 @@ extension ADFService {
 
                 var commentStr: String? = nil
                 if let commentCStringPtr = get_AdfEntry_comment_ptr(adfEntryOpaquePtr) {
-                    commentStr = String(cString: commentCStringPtr)
+                    let bytes = UnsafeRawBufferPointer(start: commentCStringPtr, count: strlen(commentCStringPtr))
+                    commentStr = String(bytes: bytes, encoding: .isoLatin1) ?? String(cString: commentCStringPtr)
                 }
 
                 let entrySize = get_AdfEntry_size(adfEntryOpaquePtr)
@@ -150,6 +155,60 @@ extension ADFService {
             return false
         }
         return true
+    }
+
+    func navigateToPath(_ path: [String]) -> Bool {
+        let previous = currentPath
+        currentPath = path
+        if !navigateToInternalPath() {
+            currentPath = previous
+            _ = navigateToInternalPath()
+            return false
+        }
+        return true
+    }
+
+    func searchEntriesAsync(query: String) async -> [SearchMatch] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let needle = trimmed.lowercased()
+        let box = volumeBox
+        let restorePath = currentPath
+
+        return await ADFLibSync.runOffMain {
+            ADFLibSync.withLock {
+                guard let vol = box.volume else { return [] }
+                defer { _ = Self.navigateToPathLocked(vol: vol, path: restorePath) }
+
+                var results: [SearchMatch] = []
+                var visitedSectors = Set<Int>()
+
+                func walk(path: [String]) {
+                    guard Self.navigateToPathLocked(vol: vol, path: path) else { return }
+                    let dirSector = Int(vol.pointee.curDirPtr)
+                    guard visitedSectors.insert(dirSector).inserted else { return }
+
+                    let entries = Self.listDirectoryLocked(vol: vol, path: path)
+                    for entry in entries {
+                        let fullPath = (path + [entry.name]).joined(separator: "/")
+                        if entry.name.lowercased().contains(needle) || entry.comment.lowercased().contains(needle) {
+                            results.append(SearchMatch(
+                                id: "\(entry.id)-\(fullPath)",
+                                entry: entry,
+                                directoryPath: path,
+                                fullPath: fullPath
+                            ))
+                        }
+                        if entry.type == .directory {
+                            walk(path: path + [entry.name])
+                        }
+                    }
+                }
+
+                walk(path: [])
+                return results
+            }
+        }
     }
 
     internal nonisolated static func readFileContentLocked(
@@ -713,6 +772,109 @@ extension ADFService {
         return nil
     }
 
+    func moveEntry(entryNameToMove: String, toAncestorPath targetPath: [String]) -> String? {
+        if targetPath == currentPath {
+            return nil
+        }
+        let pathSnapshot = currentPath
+        let error: String? = ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return "Volume not mounted." }
+            guard !vol.pointee.readOnly else { return "This disk image is mounted read-only." }
+            defer { _ = Self.navigateToPathLocked(vol: vol, path: pathSnapshot) }
+
+            guard Self.navigateToPathLocked(vol: vol, path: targetPath) else {
+                return "Failed to navigate to destination directory."
+            }
+            let destDirSector = vol.pointee.curDirPtr
+
+            guard Self.navigateToPathLocked(vol: vol, path: pathSnapshot) else {
+                return "Failed to navigate to source directory."
+            }
+            let sourceDirSector = vol.pointee.curDirPtr
+            if sourceDirSector == destDirSector { return nil }
+
+            let success = entryNameToMove.withCString { cEntryName -> Bool in
+                adfRenameEntry(vol, sourceDirSector, cEntryName, destDirSector, cEntryName).rawValue == ADF_RC_OK_SWIFT
+            }
+            return success ? nil : "ADFLib failed to move '\(entryNameToMove)'."
+        }
+
+        if let error {
+            log("ADFService: moveEntry(toAncestorPath:) failed: \(error)")
+            return error
+        }
+        populateDiskInfo()
+        return nil
+    }
+
+    func createEmptyFile(name: String) -> (AmigaEntry?, String?) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let nameError = Self.validateAmigaEntryName(trimmed) {
+            return (nil, nameError)
+        }
+        let pathSnapshot = currentPath
+        let outcome: (entry: AmigaEntry?, error: String?) = ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return (nil, "Volume not mounted.") }
+            guard !vol.pointee.readOnly else { return (nil, "This disk image is mounted read-only.") }
+
+            let existing = Self.listDirectoryLocked(vol: vol, path: pathSnapshot)
+                .first { $0.name.lowercased() == trimmed.lowercased() }
+            if existing != nil {
+                return (nil, "An entry named '\(trimmed)' already exists.")
+            }
+
+            if let err = Self.writeOrOverwriteFileLocked(
+                vol: vol,
+                path: pathSnapshot,
+                amigaPath: trimmed,
+                newData: Data(),
+                existingEntry: nil,
+                preserveExistingMetadata: false
+            ) {
+                return (nil, err)
+            }
+
+            let created = Self.listDirectoryLocked(vol: vol, path: pathSnapshot)
+                .first { $0.name.lowercased() == trimmed.lowercased() }
+            return (created, nil)
+        }
+        if outcome.error == nil {
+            populateDiskInfo()
+        }
+        return outcome
+    }
+
+    func setComment(for entry: AmigaEntry, comment: String) -> String? {
+        guard let latin1 = comment.data(using: .isoLatin1) else {
+            return "Comment contains characters not representable in ISO-Latin-1 (AmigaOS)."
+        }
+        if latin1.count > Int(MAX_COMMENT_LEN_SWIFT) {
+            return "Comment exceeds AmigaOS's \(MAX_COMMENT_LEN_SWIFT)-byte limit."
+        }
+        let pathSnapshot = currentPath
+        let nullTerminated: [CChar] = latin1.map { CChar(bitPattern: $0) } + [0]
+        let error: String? = ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return "Volume is not open." }
+            guard !vol.pointee.readOnly else { return "This disk image is mounted read-only." }
+            guard Self.navigateToPathLocked(vol: vol, path: pathSnapshot) else {
+                return "Failed to navigate to the entry's directory."
+            }
+            let parentSector = vol.pointee.curDirPtr
+            let rc = entry.name.withCString { cName in
+                nullTerminated.withUnsafeBufferPointer { cComment in
+                    adfSetEntryComment(vol, parentSector, cName, cComment.baseAddress)
+                }
+            }
+            return rc.rawValue == ADF_RC_OK_SWIFT ? nil : "ADFLib failed to update comment for '\(entry.name)'."
+        }
+        if let error {
+            log("ADFService: setComment failed for '\(entry.name)': \(error)")
+            return error
+        }
+        log("ADFService: Updated comment for '\(entry.name)'.")
+        return nil
+    }
+
     func renameEntry(oldName: String, newName: String) -> String? {
         if let nameError = Self.validateAmigaEntryName(newName) {
             return nameError
@@ -874,7 +1036,161 @@ extension ADFService {
         return nil
     }
 
-    func createNewBlankADF(volumeName: String, fsType: UInt8, bootBlockType: BootBlockType) -> URL? {
+    nonisolated func exportEntryForDrag(entry: AmigaEntry, pathSnapshot: [String], toDirectory destinationURL: URL) -> URL? {
+        ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return nil }
+            defer { _ = Self.navigateToPathLocked(vol: vol, path: pathSnapshot) }
+            guard let targetURL = PathSafety.safeChildURL(in: destinationURL, entryName: entry.name) else {
+                return nil
+            }
+            let err = Self._exportRecursivelyLocked(vol: vol, path: pathSnapshot, entry: entry, toDirectory: destinationURL)
+            return err == nil ? targetURL : nil
+        }
+    }
+
+    func exportEntireDiskAsync(toDirectory destinationURL: URL) async -> (exportedRoot: URL?, errors: [String]) {
+        let box = volumeBox
+        let label = volumeLabel
+        let originalPath = currentPath
+        return await ADFLibSync.runOffMain {
+            let didStartAccessing = destinationURL.startAccessingSecurityScopedResource()
+            defer {
+                if didStartAccessing {
+                    destinationURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let sanitizedFolderName = label
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: ":", with: "_")
+                .replacingOccurrences(of: "\\", with: "_")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            let folderName = (sanitizedFolderName.isEmpty || sanitizedFolderName == "N/A") ? "AmigaDisk" : sanitizedFolderName
+            guard let exportRoot = PathSafety.sanitizedChildURL(in: destinationURL, fileName: folderName, fallback: "AmigaDisk") else {
+                return (nil, ["Invalid export folder name."])
+            }
+            do {
+                try FileManager.default.createDirectory(at: exportRoot, withIntermediateDirectories: true)
+            } catch {
+                return (nil, ["Failed to create export folder: \(error.localizedDescription)"])
+            }
+
+            let errors: [String] = ADFLibSync.withLock {
+                guard let vol = box.volume else { return ["Volume was closed during export."] }
+                defer { _ = Self.navigateToPathLocked(vol: vol, path: originalPath) }
+                let rootEntries = Self.listDirectoryLocked(vol: vol, path: [])
+                var collected: [String] = []
+                for entry in rootEntries {
+                    if let err = Self._exportRecursivelyLocked(vol: vol, path: [], entry: entry, toDirectory: exportRoot) {
+                        collected.append(err)
+                    }
+                }
+                return collected
+            }
+            return (exportRoot, errors)
+        }
+    }
+
+    func createDiskFromFolderAsync(
+        folderURL: URL,
+        volumeName: String,
+        imageKind: ImageKind,
+        density: FloppyDensity,
+        sizeMB: Int,
+        fsType: UInt8,
+        bootBlockType: BootBlockType
+    ) async -> (url: URL?, errors: [String]) {
+        let trimmedName = volumeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else {
+            return (nil, ["Volume name cannot be empty."])
+        }
+
+        let ext = (imageKind == .hdf) ? "hdf" : "adf"
+        let tempURL = FileManager.default.temporaryDirectory.appendingPathComponent("disk_\(UUID().uuidString).\(ext)")
+        let stdBootBlock = self.standardAmigaDOSBootBlock
+
+        let creationResult: (created: Bool, errors: [String]) = await ADFLibSync.runOffMain {
+            let didStartAccessing = folderURL.startAccessingSecurityScopedResource()
+            defer {
+                if didStartAccessing {
+                    folderURL.stopAccessingSecurityScopedResource()
+                }
+            }
+
+            let createOK: Bool = ADFLibSync.withLock {
+                tempURL.path.withCString { cPath in
+                    trimmedName.withCString { cVolName in
+                        if imageKind == .hdf {
+                            guard sizeMB > 0, let sizeU32 = UInt32(exactly: sizeMB) else { return false }
+                            return create_blank_hdf_c(cPath, cVolName, sizeU32, fsType).rawValue == ADF_RC_OK_SWIFT
+                        } else {
+                            return create_blank_adf_ex_c(cPath, cVolName, fsType, density == .hd).rawValue == ADF_RC_OK_SWIFT
+                        }
+                    }
+                }
+            }
+            guard createOK else {
+                return (false, ["Failed to create blank disk image."])
+            }
+
+            let tempBox = ADFVolumeBox()
+            let mounted: Bool = ADFLibSync.withLock {
+                let mode = AdfAccessMode(rawValue: ACCESS_MODE_READWRITE_SWIFT)
+                guard let dev = adfDevOpenWithDriver("dump", tempURL.path, mode) else { return false }
+                guard adfDevMount(dev) == ADF_RC_OK else { adfDevClose(dev); return false }
+                guard let vol = adfVolMount(dev, 0, mode) else { adfDevUnMount(dev); adfDevClose(dev); return false }
+                tempBox.device = dev
+                tempBox.volume = vol
+
+                if imageKind == .adf && bootBlockType == .amigaDOS {
+                    _ = stdBootBlock.withUnsafeBytes { ptr in
+                        install_bootblock_c(vol, ptr.baseAddress?.assumingMemoryBound(to: UInt8.self))
+                    }
+                }
+                return true
+            }
+            guard mounted else {
+                try? FileManager.default.removeItem(at: tempURL)
+                return (false, ["Failed to mount newly created disk image."])
+            }
+
+            let contents: [URL]
+            do {
+                contents = try FileManager.default.contentsOfDirectory(
+                    at: folderURL,
+                    includingPropertiesForKeys: nil,
+                    options: .skipsHiddenFiles
+                )
+            } catch {
+                ADFLibSync.withLock { tempBox.closeLocked() }
+                try? FileManager.default.removeItem(at: tempURL)
+                return (false, ["Failed to read folder contents: \(error.localizedDescription)"])
+            }
+
+            var importErrors: [String] = []
+            for itemURL in contents {
+                if let err = Self.importItemImpl(box: tempBox, basePath: [], from: itemURL) {
+                    importErrors.append(err)
+                }
+            }
+
+            ADFLibSync.withLock { tempBox.closeLocked() }
+            return (true, importErrors)
+        }
+
+        guard creationResult.created else {
+            return (nil, creationResult.errors)
+        }
+
+        if openADF(url: tempURL) {
+            return (tempURL, creationResult.errors)
+        } else {
+            try? FileManager.default.removeItem(at: tempURL)
+            return (nil, creationResult.errors + ["Failed to open newly created disk image."])
+        }
+    }
+
+    func createNewBlankADF(volumeName: String, fsType: UInt8, bootBlockType: BootBlockType, density: FloppyDensity = .dd) -> URL? {
         closeADF()
 
         let tempDir = FileManager.default.temporaryDirectory
@@ -882,12 +1198,12 @@ extension ADFService {
         let tempURL = tempDir.appendingPathComponent(fileName)
         let tempPath = tempURL.path
 
-        log("ADFService: Creating new blank ADF at: \(tempPath) with FS Type: \(fsType)")
+        log("ADFService: Creating new blank \(density.rawValue) ADF at: \(tempPath) with FS Type: \(fsType)")
 
         let success = ADFLibSync.withLock {
             tempPath.withCString { cPath in
                 volumeName.withCString { cVolName in
-                    create_blank_adf_c(cPath, cVolName, fsType).rawValue == ADF_RC_OK_SWIFT
+                    create_blank_adf_ex_c(cPath, cVolName, fsType, density == .hd).rawValue == ADF_RC_OK_SWIFT
                 }
             }
         }
@@ -983,6 +1299,65 @@ extension ADFService {
             let errorMsg = "ADFlib failed to install the boot block. Check C-Log."
             log("ADFService: \(errorMsg)")
             return errorMsg
+        }
+    }
+
+    func readRawBootBlock() -> Data? {
+        ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return nil }
+            var buffer = Data(count: MemoryLayout<AdfBootBlock>.size)
+            let rc: ADF_RETCODE = buffer.withUnsafeMutableBytes { raw in
+                guard let base = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else {
+                    return ADF_RC_NULLPTR
+                }
+                return read_raw_bootblock_c(vol, base, raw.count)
+            }
+            return rc.rawValue == ADF_RC_OK_SWIFT ? buffer : nil
+        }
+    }
+
+    func installStandardBootBlock() -> String? {
+        guard !isReadOnly else { return "This disk image is mounted read-only." }
+        guard isFloppyDisk else { return "Bootblock installation is only supported on floppy disk images (ADF)." }
+        return installBootBlock(data: standardAmigaDOSBootBlock)
+    }
+
+    func installCustomBootBlock(from url: URL) -> String? {
+        guard !isReadOnly else { return "This disk image is mounted read-only." }
+        guard isFloppyDisk else { return "Bootblock installation is only supported on floppy disk images (ADF)." }
+        let didStartAccessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccessing {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        let data: Data
+        do {
+            data = try Data(contentsOf: url)
+        } catch {
+            return "Could not read bootblock file: \(error.localizedDescription)"
+        }
+        guard data.count == MemoryLayout<AdfBootBlock>.size else {
+            return "Bootblock file must be exactly 1,024 bytes (got \(data.count) bytes)."
+        }
+        return installBootBlock(data: data)
+    }
+
+    func dumpBootBlock(to url: URL) -> String? {
+        guard let raw = readRawBootBlock() else {
+            return "Could not read bootblock from the current volume."
+        }
+        let didStartAccessing = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStartAccessing {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+        do {
+            try raw.write(to: url, options: .atomic)
+            return nil
+        } catch {
+            return "Failed to save bootblock: \(error.localizedDescription)"
         }
     }
 
