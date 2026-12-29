@@ -39,6 +39,25 @@ class ADFinderXcodeContractTests(unittest.TestCase):
             self.assertIn('ADFLIB_PYTHON="$(command -v python3)"', consumer_ci)
             self.assertIn('echo "ADFLIB_PYTHON=$ADFLIB_PYTHON" >> "$GITHUB_ENV"', consumer_ci)
 
+    def test_packaging_scripts_do_not_deep_sign_sparkle_with_app_entitlements(self) -> None:
+        build_and_package = (REPO_ROOT / "distribution/build_and_package.sh").read_text(encoding="utf-8")
+        gendmg = (REPO_ROOT / "distribution/gendmg.sh").read_text(encoding="utf-8")
+
+        for name, script in (("build_and_package.sh", build_and_package), ("gendmg.sh", gendmg)):
+            for line in script.splitlines():
+                stripped = line.strip()
+                if stripped.startswith("#"):
+                    continue
+                if "codesign" in stripped and "--sign" in stripped:
+                    self.assertNotIn(
+                        "--deep",
+                        stripped,
+                        f"{name} must not combine codesign --sign with --deep (corrupts Sparkle XPC entitlements)",
+                    )
+
+        self.assertIn("Installer.xpc", build_and_package)
+        self.assertIn("com.apple.security.app-sandbox", build_and_package)
+
 
 if __name__ == "__main__":
     unittest.main()

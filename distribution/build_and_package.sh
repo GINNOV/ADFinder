@@ -88,16 +88,51 @@ if [[ "$INCLUDE_SOURCE" -eq 1 ]]; then
     cp "$APP_PATH/Contents/Resources/ADFinder-corresponding-source.tar.gz" "$ARCHIVE_PATH/Products/Applications/$PROJECT_NAME.app/Contents/Resources/ADFinder-corresponding-source.tar.gz"
 fi
 
-# Sign ONCE before packaging both ZIP and DMG so both artifacts ship identical app bytes
-# with full sandbox, bookmarks, and Sparkle entitlements preserved.
+# Sign ONCE (without --deep!) before packaging both ZIP and DMG so Sparkle's
+# nested XPC services and helpers keep their original unsandboxed entitlements
+# while the main app bundle gets full sandbox, bookmarks, and Sparkle entitlements.
+BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Contents/Info.plist")"
 if [[ "$UNSIGNED" -eq 1 ]]; then
-    BUNDLE_IDENTIFIER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_PATH/Contents/Info.plist")"
     RESOLVED_ENTITLEMENTS="$(mktemp)"
     trap 'rm -f "$RESOLVED_ENTITLEMENTS"' EXIT
     sed "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/${BUNDLE_IDENTIFIER}/g" "$ENTITLEMENTS_PATH" > "$RESOLVED_ENTITLEMENTS"
-    codesign --sign - --force --deep --entitlements "$RESOLVED_ENTITLEMENTS" "$APP_PATH"
+    if [[ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]]; then
+        codesign --sign - --force "$APP_PATH/Contents/Frameworks/Sparkle.framework"
+    fi
+    codesign --sign - --force --entitlements "$RESOLVED_ENTITLEMENTS" "$APP_PATH"
     rm -f "$RESOLVED_ENTITLEMENTS"
 fi
+
+# Verify signature integrity and ensure Sparkle helpers are NOT sandboxed.
+codesign --verify --deep --strict "$APP_PATH"
+APP_ENTITLEMENTS_XML="$(codesign -d --entitlements - --xml "$APP_PATH" 2>/dev/null)"
+for required_entitlement in \
+    "com.apple.security.app-sandbox" \
+    "com.apple.security.files.bookmarks.app-scope" \
+    "${BUNDLE_IDENTIFIER}-spks" \
+    "${BUNDLE_IDENTIFIER}-spki"; do
+    if ! grep -Fq "$required_entitlement" <<< "$APP_ENTITLEMENTS_XML"; then
+        echo "missing_app_entitlement: $required_entitlement" >&2
+        exit 2
+    fi
+done
+if grep -Fq '$(PRODUCT_BUNDLE_IDENTIFIER)' <<< "$APP_ENTITLEMENTS_XML"; then
+    echo "unresolved_entitlement_placeholder" >&2
+    exit 2
+fi
+for sparkle_helper in \
+    "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc" \
+    "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Downloader.xpc" \
+    "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate" \
+    "$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app"; do
+    test -e "$sparkle_helper" || { echo "sparkle_helper_missing: $sparkle_helper" >&2; exit 2; }
+    codesign --verify --strict "$sparkle_helper"
+    helper_entitlements="$(codesign -d --entitlements - --xml "$sparkle_helper" 2>/dev/null || true)"
+    if grep -Fq "com.apple.security.app-sandbox" <<< "$helper_entitlements"; then
+        echo "sparkle_helper_unexpectedly_sandboxed: $sparkle_helper" >&2
+        exit 2
+    fi
+done
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_PATH/Contents/Info.plist")"
 BUILD_NUMBER="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP_PATH/Contents/Info.plist")"

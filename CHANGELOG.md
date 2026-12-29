@@ -2,6 +2,21 @@
 
 All notable changes to ADFinder are documented here.
 
+## 1.3.1 — 2026-12-29
+
+- Fixed Sparkle in-app installer launch failure (`"An error occurred while
+  launching the installer. Please try again later."`) by removing `--deep` from
+  `codesign` in `distribution/build_and_package.sh` and `distribution/gendmg.sh`
+  so `Sparkle.framework`'s nested `Installer.xpc`, `Downloader.xpc`,
+  `Autoupdate`, and `Updater.app` keep their original unsandboxed entitlements
+  instead of inheriting the main app's `com.apple.security.app-sandbox`.
+- Added strict post-signing verification gates in the packaging scripts and a
+  regression test in `test_adfinder_xcode_contract.py` ensuring future builds
+  never deep-sign Sparkle helpers or ship sandboxed `Installer.xpc`.
+- Upgrading from `v1.2.5`–`v1.3.0` requires a one-time manual DMG install to
+  replace the previously sandboxed `Installer.xpc`; automatic Sparkle updates
+  work from `v1.3.1` onward.
+
 ## 1.3.0 — 2026-12-29
 
 - Registered `CFBundleDocumentTypes` for `public.retro.adf` (`.adf`) and

@@ -145,24 +145,42 @@ if ! command -v create-dmg &> /dev/null; then
     exit 1
 fi
 
-# Self-sign the app while preserving its sandbox contract unless caller already signed it.
+# Self-sign the app (without --deep!) so Sparkle's nested helpers retain their
+# original unsandboxed entitlements while preserving the app's sandbox contract.
 if [ "$SKIP_SIGN" -eq 0 ]; then
     echo "Self-signing the app..."
+    if [ -d "$APP_PATH/Contents/Frameworks/Sparkle.framework" ]; then
+        codesign --sign - --force "$APP_PATH/Contents/Frameworks/Sparkle.framework" || {
+            echo "Error: Failed to sign embedded Sparkle.framework" >&2
+            exit 1
+        }
+    fi
     if [ -n "$ENTITLEMENTS_PATH" ]; then
         BUNDLE_IDENTIFIER=$(/usr/libexec/PlistBuddy -c "Print CFBundleIdentifier" "$INFO_PLIST")
         RESOLVED_ENTITLEMENTS=$(mktemp)
         sed "s/\$(PRODUCT_BUNDLE_IDENTIFIER)/${BUNDLE_IDENTIFIER}/g" "$ENTITLEMENTS_PATH" > "$RESOLVED_ENTITLEMENTS"
-        if ! codesign --sign - --force --deep --entitlements "$RESOLVED_ENTITLEMENTS" "$APP_PATH"; then
+        if ! codesign --sign - --force --entitlements "$RESOLVED_ENTITLEMENTS" "$APP_PATH"; then
             rm -f "$RESOLVED_ENTITLEMENTS"
             echo "Error: Code signing failed" >&2
             exit 1
         fi
         rm -f "$RESOLVED_ENTITLEMENTS"
     else
-        codesign --sign - --force --deep "$APP_PATH" || {
+        codesign --sign - --force "$APP_PATH" || {
             echo "Error: Code signing failed" >&2
             exit 1
         }
+    fi
+    codesign --verify --deep --strict "$APP_PATH" || {
+        echo "Error: Code signature verification failed" >&2
+        exit 1
+    }
+    INSTALLER_XPC="$APP_PATH/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc"
+    if [ -e "$INSTALLER_XPC" ]; then
+        if codesign -d --entitlements - --xml "$INSTALLER_XPC" 2>/dev/null | grep -Fq "com.apple.security.app-sandbox"; then
+            echo "Error: Installer.xpc must not carry com.apple.security.app-sandbox" >&2
+            exit 1
+        fi
     fi
 fi
 
