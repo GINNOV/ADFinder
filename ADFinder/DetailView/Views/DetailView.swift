@@ -14,6 +14,7 @@ struct DetailView: View {
     @Bindable var adfService: ADFService
     @Bindable var recentFilesService: RecentFilesService
     @Binding var selectedFile: URL?
+    let commandBridge: WindowCommandBridge
 
     // MARK: - State Properties
     @State var currentEntries: [AmigaEntry] = []
@@ -264,7 +265,23 @@ struct DetailView: View {
     }
 
     // MARK: - Body
+    private var windowMenuState: WindowMenuState {
+        let hasOpenDisk = selectedFile != nil
+        let isDOSFilesystem = hasOpenDisk && !adfService.isNDOSDisk
+        let selectionCount = selectedEntryIDs.count
+        let singleEntry = selectionCount == 1 ? selectedEntries.first : nil
+        return WindowMenuState(
+            hasOpenDisk: hasOpenDisk,
+            isDOSFilesystem: isDOSFilesystem,
+            hasSelection: isDOSFilesystem && selectionCount > 0,
+            isSingleSelection: isDOSFilesystem && singleEntry != nil,
+            isSingleFileSelection: isDOSFilesystem && singleEntry?.type == .file
+        )
+    }
+
     var body: some View {
+        let _ = commandBridge.bind(actions: detailActions)
+
         ZStack {
             mainContent
                 .zIndex(1)
@@ -369,9 +386,7 @@ struct DetailView: View {
             allowsMultipleSelection: true,
             onCompletion: handleFileImport
         )
-        .focusedSceneValue(\.amigaActions, detailActions)
-        .focusedSceneValue(\.isFileOpen, selectedFile != nil && !adfService.isNDOSDisk)
-        .focusedSceneValue(\.isEntrySelected, !selectedEntryIDs.isEmpty)
+        .focusedSceneValue(\.windowMenuState, windowMenuState)
         .onChange(of: currentEntries) { _, _ in updateSortedEntries() }
         .onChange(of: sortOrder) { _, _ in updateSortedEntries() }
         .onChange(of: adfService.activePartitionIndex) { _, _ in

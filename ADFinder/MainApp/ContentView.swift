@@ -10,6 +10,7 @@ import UniformTypeIdentifiers
 
 struct ContentView: View {
     @State private var adfService = ADFService()
+    @State private var commandBridge = WindowCommandBridge()
     @Bindable var recentFilesService: RecentFilesService
 
     @State private var selectedFile: URL?
@@ -24,6 +25,10 @@ struct ContentView: View {
     static let hdfUType = UTType("public.retro.hdf")!
 
     var body: some View {
+        let _ = commandBridge.bind(openDisk: {
+            showingFileImporter = true
+        })
+
         NavigationSplitView {
             SidebarView(
                 adfService: adfService,
@@ -38,12 +43,11 @@ struct ContentView: View {
             DetailView(
                 adfService: adfService,
                 recentFilesService: recentFilesService,
-                selectedFile: $selectedFile
+                selectedFile: $selectedFile,
+                commandBridge: commandBridge
             )
         }
-        .focusedSceneValue(\.openDiskAction) {
-            showingFileImporter = true
-        }
+        .focusedSceneValue(\.windowCommandBridge, commandBridge)
         .onOpenURL { url in
             LogStore.shared.add(message: "ContentView: Received URL from onOpenURL: \(url.path)")
             if selectedFile == nil {

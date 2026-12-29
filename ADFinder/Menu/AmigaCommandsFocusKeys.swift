@@ -7,40 +7,48 @@
 
 import SwiftUI
 
-private struct AmigaActionsKey: FocusedValueKey {
-    typealias Value = DetailToolbar.Actions
+@MainActor
+final class WindowCommandBridge: Equatable {
+    var openDisk: (() -> Void)?
+    var actions: DetailToolbar.Actions?
+
+    func bind(openDisk: @escaping () -> Void) {
+        self.openDisk = openDisk
+    }
+
+    func bind(actions: DetailToolbar.Actions) {
+        self.actions = actions
+    }
+
+    nonisolated static func == (lhs: WindowCommandBridge, rhs: WindowCommandBridge) -> Bool {
+        lhs === rhs
+    }
 }
 
-private struct IsFileOpenKey: FocusedValueKey {
-    typealias Value = Bool
+struct WindowMenuState: Equatable {
+    var hasOpenDisk: Bool = false
+    var isDOSFilesystem: Bool = false
+    var hasSelection: Bool = false
+    var isSingleSelection: Bool = false
+    var isSingleFileSelection: Bool = false
 }
 
-private struct IsEntrySelectedKey: FocusedValueKey {
-    typealias Value = Bool
+private struct WindowCommandBridgeKey: FocusedValueKey {
+    typealias Value = WindowCommandBridge
 }
 
-private struct OpenDiskActionKey: FocusedValueKey {
-    typealias Value = () -> Void
+private struct WindowMenuStateKey: FocusedValueKey {
+    typealias Value = WindowMenuState
 }
 
 extension FocusedValues {
-    var amigaActions: DetailToolbar.Actions? {
-        get { self[AmigaActionsKey.self] }
-        set { self[AmigaActionsKey.self] = newValue }
+    var windowCommandBridge: WindowCommandBridge? {
+        get { self[WindowCommandBridgeKey.self] }
+        set { self[WindowCommandBridgeKey.self] = newValue }
     }
 
-    var isFileOpen: Bool? {
-        get { self[IsFileOpenKey.self] }
-        set { self[IsFileOpenKey.self] = newValue }
-    }
-
-    var isEntrySelected: Bool? {
-        get { self[IsEntrySelectedKey.self] }
-        set { self[IsEntrySelectedKey.self] = newValue }
-    }
-
-    var openDiskAction: (() -> Void)? {
-        get { self[OpenDiskActionKey.self] }
-        set { self[OpenDiskActionKey.self] = newValue }
+    var windowMenuState: WindowMenuState? {
+        get { self[WindowMenuStateKey.self] }
+        set { self[WindowMenuStateKey.self] = newValue }
     }
 }

@@ -2,6 +2,25 @@
 
 All notable changes to ADFinder are documented here.
 
+## 1.4.1 — 2026-12-29
+
+- **Classic X-Copy Pro Artwork & Full-Window CRT Layout:** Added a pixel-art
+  `X-COPY PRO` 3D bitmap banner with Amiga Copper raster bars, subtle CRT
+  scanlines, and a 3.5" Amiga floppy icon with live drive LED, and fixed root
+  framing so no empty dark-gray band appears above or below the console at any
+  window size.
+- **Flicker-Free, Responsive Menu Bar:** Replaced per-render closure focused
+  values with an identity-stable `WindowCommandBridge` and `Equatable`
+  `WindowMenuState`, moved all `@FocusedValue` reads out of `ADFinderApp`, and
+  rendered `Amiga` menu items statically so menus stay responsive without
+  flickering or rebuilding on focus changes.
+- **Clean, Deduplicated Menus:** Consolidated duplicate `WindowGroup` scenes and
+  duplicate `CommandGroup(after: .appInfo)` blocks, moved disk
+  creation/open/save items into `File`, organized disk and selection actions in
+  `Amiga`, and moved `X-Copy Pro`, `Disk Comparator`, and `ADFlib Console` into
+  a dedicated `Tools` menu.
+- Expanded `ADFinderTests` to 59 tests verified under Address Sanitizer.
+
 ## 1.4.0 — 2026-12-29
 
 - **X-Copy Pro (`⇧⌘X` / Tools → X-Copy Pro…):** Added an authentic Amiga

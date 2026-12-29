@@ -402,8 +402,14 @@ struct XCopyTrackInspectorSheet: View {
             }
         }
         .padding(14)
+        .frame(
+            minWidth: 660,
+            maxWidth: .infinity,
+            minHeight: 420,
+            maxHeight: .infinity,
+            alignment: .top
+        )
         .background(XCopyPalette.crtBlack)
-        .frame(minWidth: 660, minHeight: 420)
         .sheet(item: $hexPayload) { payload in
             FileHexView(fileName: payload.title, data: payload.data)
         }
@@ -439,6 +445,394 @@ struct XCopyTrackInspectorSheet: View {
         switch track.status {
         case .ok, .differs: return XCopyPalette.crtBlack
         default: return .white
+        }
+    }
+}
+
+// MARK: - Classic X-Copy Pro Artwork Banner
+
+enum XCopyArtworkGlyphs {
+    static let height = 7
+
+    static let matrix: [Character: [String]] = [
+        "X": [
+            "##...##",
+            ".##.##.",
+            "..###..",
+            "..###..",
+            "..###..",
+            ".##.##.",
+            "##...##"
+        ],
+        "-": [
+            "....",
+            "....",
+            "....",
+            "####",
+            "....",
+            "....",
+            "...."
+        ],
+        "C": [
+            ".####.",
+            "##..##",
+            "##....",
+            "##....",
+            "##....",
+            "##..##",
+            ".####."
+        ],
+        "O": [
+            ".####.",
+            "##..##",
+            "##..##",
+            "##..##",
+            "##..##",
+            "##..##",
+            ".####."
+        ],
+        "P": [
+            "#####.",
+            "##..##",
+            "##..##",
+            "#####.",
+            "##....",
+            "##....",
+            "##...."
+        ],
+        "Y": [
+            "##..##",
+            "##..##",
+            ".####.",
+            "..##..",
+            "..##..",
+            "..##..",
+            "..##.."
+        ],
+        "R": [
+            "#####.",
+            "##..##",
+            "##..##",
+            "#####.",
+            "##.##.",
+            "##..##",
+            "##..##"
+        ],
+        " ": [
+            "...",
+            "...",
+            "...",
+            "...",
+            "...",
+            "...",
+            "..."
+        ]
+    ]
+
+    static func rows(for character: Character) -> [String]? {
+        matrix[character]
+    }
+
+    static func pixelWidth(of text: String, spacing: Int = 1) -> Int {
+        let chars = Array(text)
+        guard !chars.isEmpty else { return 0 }
+        var total = 0
+        for (index, ch) in chars.enumerated() {
+            if let rows = matrix[ch], let first = rows.first {
+                total += first.count
+                if index < chars.count - 1 {
+                    total += spacing
+                }
+            }
+        }
+        return total
+    }
+}
+
+struct XCopyArtworkBanner: View {
+    let diskBadgeText: String
+    let hasDisk: Bool
+    let isRunning: Bool
+    let audioEnabled: Bool
+    let speed: XCopySpeed
+    let onToggleAudio: () -> Void
+    let onToggleSpeed: () -> Void
+
+    private static let backdropNavy = Color(red: 0.03, green: 0.06, blue: 0.16)
+    private static let deepShadow = Color(red: 0.35, green: 0.08, blue: 0.04)
+
+    var body: some View {
+        VStack(spacing: 0) {
+            copperRasterBar(reversed: false)
+
+            ZStack {
+                Self.backdropNavy
+
+                // Subtle CRT horizontal scanlines (2pt pitch)
+                Canvas { context, size in
+                    var y: CGFloat = 1
+                    while y < size.height {
+                        context.fill(
+                            Path(CGRect(x: 0, y: y, width: size.width, height: 1)),
+                            with: .color(Color.black.opacity(0.28))
+                        )
+                        y += 2
+                    }
+                }
+
+                HStack(spacing: 14) {
+                    XCopyFloppyDiskArtwork(hasDisk: hasDisk, isRunning: isRunning)
+                        .frame(width: 48, height: 44)
+
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack(alignment: .center, spacing: 10) {
+                            XCopyPixelLogoView(
+                                text: "X-COPY",
+                                pixelSize: 4,
+                                faceColors: Self.chromeSheen
+                            )
+
+                            XCopyPixelLogoView(
+                                text: "PRO",
+                                pixelSize: 3,
+                                faceColors: Self.goldSheen
+                            )
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(Color(red: 0.12, green: 0.06, blue: 0.02))
+                            .overlay(
+                                Rectangle()
+                                    .stroke(XCopyPalette.amigaOrange, lineWidth: 2)
+                            )
+                        }
+
+                        Text("CACHET-STYLE TRACK COPIER  ·  AMIGA DOS / NDOS")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(XCopyPalette.panelGray)
+                            .tracking(0.8)
+                    }
+
+                    Spacer()
+
+                    VStack(alignment: .trailing, spacing: 6) {
+                        Text(diskBadgeText)
+                            .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                            .foregroundStyle(XCopyPalette.crtBlack)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 3)
+                            .background(hasDisk ? XCopyPalette.trackGreen : XCopyPalette.panelGray)
+                            .overlay(
+                                Rectangle()
+                                    .stroke(Color.white.opacity(0.35), lineWidth: 1)
+                            )
+
+                        HStack(spacing: 6) {
+                            XCopyBevelButton(
+                                title: audioEnabled ? "AUDIO: ON" : "AUDIO: OFF",
+                                isSelected: audioEnabled,
+                                activeFill: XCopyPalette.amigaOrange,
+                                selectedText: XCopyPalette.crtBlack,
+                                fontSize: 10,
+                                verticalPadding: 3,
+                                action: onToggleAudio
+                            )
+
+                            XCopyBevelButton(
+                                title: "SPEED: \(speed.rawValue)",
+                                isSelected: speed == .turbo,
+                                activeFill: XCopyPalette.trackCyan,
+                                selectedText: XCopyPalette.crtBlack,
+                                fontSize: 10,
+                                verticalPadding: 3,
+                                action: onToggleSpeed
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+            }
+            .frame(minHeight: 70, maxHeight: 78)
+
+            copperRasterBar(reversed: true)
+        }
+        .background(XCopyPalette.crtBlack)
+        .overlay(
+            Rectangle()
+                .stroke(XCopyPalette.bevelLight.opacity(0.6), lineWidth: 1)
+        )
+    }
+
+    private func copperRasterBar(reversed: Bool) -> some View {
+        let colors: [Color] = [
+            Color(red: 0.00, green: 0.14, blue: 0.36),
+            XCopyPalette.amigaBlue,
+            XCopyPalette.trackCyan,
+            Color.white.opacity(0.9),
+            XCopyPalette.amigaOrange,
+            Color(red: 0.45, green: 0.14, blue: 0.00)
+        ]
+        let ordered = reversed ? colors.reversed() : colors
+        return VStack(spacing: 0) {
+            ForEach(Array(ordered.enumerated()), id: \.offset) { _, color in
+                Rectangle()
+                    .fill(color)
+                    .frame(height: 1)
+            }
+        }
+    }
+
+    private static let chromeSheen: [Color] = [
+        Color(red: 1.00, green: 1.00, blue: 1.00),
+        Color(red: 0.85, green: 0.96, blue: 1.00),
+        Color(red: 0.65, green: 0.86, blue: 1.00),
+        Color(red: 0.88, green: 0.92, blue: 0.98),
+        Color(red: 0.60, green: 0.72, blue: 0.88),
+        Color(red: 0.44, green: 0.56, blue: 0.74),
+        Color(red: 0.32, green: 0.42, blue: 0.60)
+    ]
+
+    private static let goldSheen: [Color] = [
+        Color(red: 1.00, green: 0.98, blue: 0.82),
+        Color(red: 1.00, green: 0.86, blue: 0.38),
+        Color(red: 1.00, green: 0.70, blue: 0.16),
+        Color(red: 1.00, green: 0.58, blue: 0.06),
+        Color(red: 1.00, green: 0.50, blue: 0.00),
+        Color(red: 0.90, green: 0.36, blue: 0.00),
+        Color(red: 0.74, green: 0.24, blue: 0.00)
+    ]
+}
+
+private struct XCopyPixelLogoView: View {
+    let text: String
+    let pixelSize: CGFloat
+    let faceColors: [Color]
+
+    private let spacing = 1
+    private let deepShadow = Color(red: 0.35, green: 0.08, blue: 0.04)
+
+    var body: some View {
+        let gridWidth = CGFloat(XCopyArtworkGlyphs.pixelWidth(of: text, spacing: spacing))
+        let totalWidth = gridWidth * pixelSize + 2
+        let totalHeight = CGFloat(XCopyArtworkGlyphs.height) * pixelSize + 2
+
+        Canvas { context, _ in
+            var points: [(x: Int, y: Int)] = []
+            var cursorX = 0
+            let chars = Array(text)
+            for (index, ch) in chars.enumerated() {
+                guard let rows = XCopyArtworkGlyphs.rows(for: ch), let first = rows.first else { continue }
+                for (rowIdx, row) in rows.enumerated() {
+                    for (colIdx, cell) in row.enumerated() where cell == "#" {
+                        points.append((cursorX + colIdx, rowIdx))
+                    }
+                }
+                cursorX += first.count
+                if index < chars.count - 1 {
+                    cursorX += spacing
+                }
+            }
+
+            // Pass 1: Deep drop shadow (+2, +2)
+            for pt in points {
+                let rect = CGRect(
+                    x: CGFloat(pt.x) * pixelSize + 2,
+                    y: CGFloat(pt.y) * pixelSize + 2,
+                    width: pixelSize,
+                    height: pixelSize
+                )
+                context.fill(Path(rect), with: .color(deepShadow))
+            }
+
+            // Pass 2: Extruded 3D bevel (+1, +1)
+            for pt in points {
+                let rect = CGRect(
+                    x: CGFloat(pt.x) * pixelSize + 1,
+                    y: CGFloat(pt.y) * pixelSize + 1,
+                    width: pixelSize,
+                    height: pixelSize
+                )
+                context.fill(Path(rect), with: .color(XCopyPalette.amigaOrange))
+            }
+
+            // Pass 3: Foreground face with vertical raster sheen
+            for pt in points {
+                let color = faceColors[min(pt.y, faceColors.count - 1)]
+                let rect = CGRect(
+                    x: CGFloat(pt.x) * pixelSize,
+                    y: CGFloat(pt.y) * pixelSize,
+                    width: pixelSize,
+                    height: pixelSize
+                )
+                context.fill(Path(rect), with: .color(color))
+            }
+        }
+        .frame(width: totalWidth, height: totalHeight)
+    }
+}
+
+private struct XCopyFloppyDiskArtwork: View {
+    let hasDisk: Bool
+    let isRunning: Bool
+
+    var body: some View {
+        Canvas { context, size in
+            let cols: CGFloat = 16
+            let rows: CGFloat = 15
+            let px = floor(min(size.width / cols, size.height / rows))
+            let originX = floor((size.width - cols * px) / 2)
+            let originY = floor((size.height - rows * px) / 2)
+
+            func fillCell(_ x: Int, _ y: Int, _ w: Int = 1, _ h: Int = 1, _ color: Color) {
+                let rect = CGRect(
+                    x: originX + CGFloat(x) * px,
+                    y: originY + CGFloat(y) * px,
+                    width: CGFloat(w) * px,
+                    height: CGFloat(h) * px
+                )
+                context.fill(Path(rect), with: .color(color))
+            }
+
+            // Drop shadow
+            fillCell(2, 1, 13, 14, Color.black.opacity(0.65))
+            fillCell(1, 2, 14, 13, Color.black.opacity(0.65))
+
+            // Outer chamfered cobalt/charcoal floppy shell
+            let shellBase = Color(red: 0.16, green: 0.22, blue: 0.34)
+            let shellHighlight = Color(red: 0.32, green: 0.42, blue: 0.60)
+            let shellDark = Color(red: 0.08, green: 0.11, blue: 0.18)
+
+            fillCell(1, 0, 12, 1, shellHighlight)
+            fillCell(1, 1, 13, 13, shellBase)
+            fillCell(1, 1, 1, 13, shellHighlight)
+            fillCell(1, 13, 13, 1, shellDark)
+            fillCell(13, 1, 1, 13, shellDark)
+
+            // Write-protect notch (bottom-left)
+            fillCell(2, 11, 1, 1, XCopyPalette.crtBlack)
+
+            // Metallic sliding shutter
+            let shutterLight = Color(red: 0.88, green: 0.91, blue: 0.96)
+            let shutterMid = Color(red: 0.68, green: 0.72, blue: 0.80)
+            fillCell(4, 0, 7, 5, shutterMid)
+            fillCell(4, 0, 7, 1, shutterLight)
+            fillCell(4, 0, 1, 5, shutterLight)
+            // Vertical dark slot inside shutter
+            fillCell(8, 1, 2, 3, Color(red: 0.09, green: 0.11, blue: 0.16))
+
+            // Cream/white bottom label
+            let labelCream = Color(red: 0.95, green: 0.94, blue: 0.89)
+            fillCell(3, 7, 9, 6, labelCream)
+            // Amiga orange and blue ruled stripes on label
+            fillCell(3, 7, 9, 1, XCopyPalette.amigaOrange)
+            fillCell(4, 9, 7, 1, XCopyPalette.amigaBlue)
+            fillCell(4, 11, 5, 1, Color(red: 0.45, green: 0.50, blue: 0.60))
+
+            // Active status LED dot
+            let ledColor: Color = isRunning
+                ? XCopyPalette.amigaOrange
+                : (hasDisk ? XCopyPalette.trackGreen : XCopyPalette.trackIdleFg)
+            fillCell(11, 11, 1, 1, ledColor)
         }
     }
 }

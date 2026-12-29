@@ -426,4 +426,46 @@ struct XCopyEngineTests {
         svc.closeADF()
         #expect(!svc.isNDOSDisk)
     }
+
+    @Test("WindowCommandBridge equality is identity-based and WindowMenuState tracks flags")
+    func windowCommandBridgeEqualityIsIdentityBasedAndMenuStateTracksFlags() {
+        let bridgeA = WindowCommandBridge()
+        let bridgeB = WindowCommandBridge()
+
+        #expect(bridgeA == bridgeA)
+        #expect(bridgeA != bridgeB)
+
+        var openDiskCalled = false
+        bridgeA.bind { openDiskCalled = true }
+        #expect(bridgeA == bridgeA)
+        bridgeA.openDisk?()
+        #expect(openDiskCalled)
+
+        let empty = WindowMenuState()
+        var loaded = empty
+        loaded.hasOpenDisk = true
+        loaded.isDOSFilesystem = true
+        #expect(empty != loaded)
+
+        var selected = loaded
+        selected.hasSelection = true
+        selected.isSingleSelection = true
+        selected.isSingleFileSelection = true
+        #expect(selected != loaded)
+    }
+
+    @Test("X-Copy artwork glyphs cover banner logo with uniform height")
+    func xcopyArtworkGlyphsCoverBannerLogoWithUniformHeight() throws {
+        let logo = "X-COPY PRO"
+        for ch in logo {
+            let rows = try #require(XCopyArtworkGlyphs.rows(for: ch), "Missing glyph for '\(ch)'")
+            #expect(rows.count == XCopyArtworkGlyphs.height)
+            let expectedWidth = try #require(rows.first?.count)
+            #expect(expectedWidth > 0)
+            for row in rows {
+                #expect(row.count == expectedWidth)
+            }
+        }
+        #expect(XCopyArtworkGlyphs.pixelWidth(of: logo) > 0)
+    }
 }

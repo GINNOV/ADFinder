@@ -35,8 +35,16 @@ struct XCopyView: View {
             statusFooter
         }
         .padding(10)
+        .frame(
+            minWidth: 880,
+            idealWidth: 920,
+            maxWidth: .infinity,
+            minHeight: 720,
+            idealHeight: 748,
+            maxHeight: .infinity,
+            alignment: .top
+        )
         .background(XCopyPalette.crtBlack)
-        .frame(minWidth: 880, idealWidth: 920, minHeight: 690, idealHeight: 720)
         .navigationTitle("X-Copy Pro")
         .sheet(item: $inspectedTrack) { track in
             XCopyTrackInspectorSheet(
@@ -69,56 +77,19 @@ struct XCopyView: View {
     // MARK: - Title Bar
 
     private var titleBar: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 12) {
-                HStack(spacing: 6) {
-                    Rectangle().fill(XCopyPalette.amigaOrange).frame(width: 6, height: 18)
-                    Text("X-COPY PRO")
-                        .font(.system(size: 16, weight: .heavy, design: .monospaced))
-                        .foregroundStyle(.white)
-                    Text("FOR ADFINDER")
-                        .font(.system(size: 10, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.75))
-                }
-
-                Spacer()
-
-                Text(diskBadgeText)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .foregroundStyle(XCopyPalette.crtBlack)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(engine.sourceReport == nil ? XCopyPalette.panelGray : XCopyPalette.trackGreen)
-
-                XCopyBevelButton(
-                    title: engine.audioEnabled ? "AUDIO: ON" : "AUDIO: OFF",
-                    isSelected: engine.audioEnabled,
-                    activeFill: XCopyPalette.amigaOrange,
-                    selectedText: XCopyPalette.crtBlack,
-                    fontSize: 10,
-                    verticalPadding: 3
-                ) {
-                    engine.audioEnabled.toggle()
-                }
-
-                XCopyBevelButton(
-                    title: "SPEED: \(engine.speed.rawValue)",
-                    isSelected: engine.speed == .turbo,
-                    activeFill: XCopyPalette.trackCyan,
-                    selectedText: XCopyPalette.crtBlack,
-                    fontSize: 10,
-                    verticalPadding: 3
-                ) {
-                    engine.speed = (engine.speed == .classic) ? .turbo : .classic
-                }
+        XCopyArtworkBanner(
+            diskBadgeText: diskBadgeText,
+            hasDisk: engine.sourceReport != nil,
+            isRunning: engine.isRunning,
+            audioEnabled: engine.audioEnabled,
+            speed: engine.speed,
+            onToggleAudio: {
+                engine.audioEnabled.toggle()
+            },
+            onToggleSpeed: {
+                engine.speed = (engine.speed == .classic) ? .turbo : .classic
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(XCopyPalette.amigaBlue)
-
-            Rectangle().fill(XCopyPalette.amigaOrange).frame(height: 2)
-        }
-        .overlay(Rectangle().stroke(XCopyPalette.bevelLight.opacity(0.5), lineWidth: 1))
+        )
     }
 
     private var diskBadgeText: String {
