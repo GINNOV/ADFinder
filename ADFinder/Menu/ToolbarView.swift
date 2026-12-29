@@ -14,6 +14,7 @@ struct DetailToolbar: ToolbarContent {
     @Binding var selectedFile: URL?
     @Binding var sortOrder: SortOrder
     let selectedEntry: AmigaEntry?
+    var isDOSFilesystem: Bool = true
     
     // Using a nested struct to group all the action closures together neatly.
     struct Actions {
@@ -42,6 +43,7 @@ struct DetailToolbar: ToolbarContent {
         let settings: () -> Void
         let showConsole: () -> Void
         let showComparator: () -> Void
+        let showXCopy: () -> Void
         let diskDump: () -> Void
         
         let generateList: () -> Void
@@ -70,10 +72,10 @@ struct DetailToolbar: ToolbarContent {
                 Label("Save", systemImage: "square.and.arrow.down")
             }
             .help("Save ADF As...")
-            .disabled(selectedFile == nil)
+            .disabled(selectedFile == nil || !isDOSFilesystem)
 
-            // This section of the toolbar is only shown when an ADF file is open.
-            if selectedFile != nil {
+            // This section of the toolbar is only shown when a DOS disk is open.
+            if selectedFile != nil && isDOSFilesystem {
                 
                 Button(action: actions.addFile) {
                     Label("Add File", systemImage: "plus")
@@ -145,19 +147,22 @@ struct DetailToolbar: ToolbarContent {
                 Button(action: actions.showComparator) {
                     Label("Compare Disks", systemImage: "arrow.left.and.right.square")
                 }
+                Button(action: actions.showXCopy) {
+                    Label("X-Copy Pro…", systemImage: "square.grid.4x3.fill")
+                }
                 Divider()
                 Button(action: actions.bootblockManager) {
                     Label("Bootblock Manager…", systemImage: "memorychip")
                 }
-                .disabled(selectedFile == nil)
+                .disabled(selectedFile == nil || !isDOSFilesystem)
                 Button(action: actions.verifyIntegrity) {
                     Label("Verify Disk Integrity…", systemImage: "checkmark.shield")
                 }
-                .disabled(selectedFile == nil)
+                .disabled(selectedFile == nil || !isDOSFilesystem)
                 Button(action: actions.extractEntireDisk) {
                     Label("Extract Entire Disk…", systemImage: "externaldrive.badge.minus")
                 }
-                .disabled(selectedFile == nil)
+                .disabled(selectedFile == nil || !isDOSFilesystem)
                 Button(action: actions.createFromFolder) {
                     Label("Create Disk from Folder…", systemImage: "folder.fill.badge.plus")
                 }
@@ -170,7 +175,7 @@ struct DetailToolbar: ToolbarContent {
                 Button(action: actions.generateList) {
                     Label("Generate List", systemImage: "list.bullet.rectangle.portrait")
                 }
-                .disabled(selectedFile == nil)
+                .disabled(selectedFile == nil || !isDOSFilesystem)
                 Button(action: actions.openWithEmulator) {
                     Label("Open with Emulator", systemImage: "play.display")
                 }

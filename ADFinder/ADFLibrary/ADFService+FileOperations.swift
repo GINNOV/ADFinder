@@ -1303,7 +1303,10 @@ extension ADFService {
     }
 
     func readRawBootBlock() -> Data? {
-        ADFLibSync.withLock {
+        if let ndosBB = ndosRawBootBlock {
+            return ndosBB
+        }
+        return ADFLibSync.withLock {
             guard let vol = volumeBox.volume else { return nil }
             var buffer = Data(count: MemoryLayout<AdfBootBlock>.size)
             let rc: ADF_RETCODE = buffer.withUnsafeMutableBytes { raw in

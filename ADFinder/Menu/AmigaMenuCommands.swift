@@ -54,6 +54,7 @@ struct AmigaMenuCommands: Commands {
                     .disabled(!isFileOpen)
                 Button("Extract Entire Disk…", action: actions.extractEntireDisk)
                     .disabled(!isFileOpen)
+                Button("X-Copy Pro…", action: actions.showXCopy)
 
                 Divider()
 

@@ -2,6 +2,38 @@
 
 All notable changes to ADFinder are documented here.
 
+## 1.4.0 — 2026-12-29
+
+- **X-Copy Pro (`⇧⌘X` / Tools → X-Copy Pro…):** Added an authentic Amiga
+  X-Copy Pro homage with CRT black and 3D beveled gadget chrome, dual `LOWER`
+  (Head 0) / `UPPER` (Head 1) 80-track (`00`–`79`) matrix, central `CYL` LED
+  and progress bar, `CLASSIC`/`TURBO` pacing, optional synthesized Chinon
+  floppy drive stepper audio (`AUDIO: OFF/ON`), and clickable track/sector
+  inspector with Amiga file ownership and `FileHexView` integration:
+  1. `DOSCOPY` — clean filesystem rebuild with OFS↔FFS, `INTL`/`DC`, and DD↔HD
+     conversion preserving protection bits, ISO-Latin-1 filenotes, and raw
+     bootblocks.
+  2. `RAW COPY` + `VERIFY` — byte-exact track cloning with cylinder range
+     support (`START`/`END`) and post-write verification.
+  3. `CHECKDISK` — real AmigaDOS bootblock, rootblock, bitmap, and OFS data
+     checksum validation with cycle-safe file ownership walk.
+  4. `DIFF` — sector-level track comparison overlay (`D DIFF`).
+  5. `FORMAT` — fresh DD/HD floppy formatting with volume name, filesystem, and
+     bootblock options.
+  6. `BATCH` — multi-disk `.adf` queue scanner with clickable completed track
+     grids.
+- **NDOS / Custom Trackloader Support:** Standard DD/HD non-DOS and
+  `DOS\0`-booting custom trackloader `.adf` images (such as cracked Amiga game
+  demos) now open cleanly in read-only mode showing geometry, bootblock
+  checksum status, active track counts, extracted bootblock text, and
+  one-click **Inspect in X-Copy Pro**, **View Bootblock Hex**, **Disk Dump**,
+  and **Open with Emulator** actions.
+- **Changelog-Powered What's New Timeline:** Bundled `CHANGELOG.md` into the
+  app bundle and rebuilt **What's New** with an interactive chronological
+  release timeline (larger milestone dots for major/minor releases, keyboard
+  arrow stepping, and Markdown release notes).
+- Expanded `ADFinderTests` to 54 tests verified under Address Sanitizer.
+
 ## 1.3.1 — 2026-12-29
 
 - Fixed Sparkle in-app installer launch failure (`"An error occurred while

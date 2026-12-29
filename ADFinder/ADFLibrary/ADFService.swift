@@ -88,6 +88,10 @@ class ADFService {
     private(set) var isFloppyDisk = false
     private(set) var partitions: [DiskPartition] = []
     private(set) var activePartitionIndex: Int = 0
+    private(set) var ndosReport: XCopyDiskReport?
+    private(set) var ndosRawBootBlock: Data?
+    private(set) var ndosBootStrings: [String] = []
+    var isNDOSDisk: Bool { ndosReport != nil }
 
     var currentVolumeName: String?
     var currentPath: [String] = []
@@ -161,6 +165,9 @@ class ADFService {
         isFloppyDisk = false
         partitions = []
         activePartitionIndex = 0
+        ndosReport = nil
+        ndosRawBootBlock = nil
+        ndosBootStrings = []
         volumeLabel = "N/A"
         creationDateString = "N/A"
         diskSizeString = "N/A"
@@ -202,6 +209,35 @@ class ADFService {
         }
 
         guard mountOutcome.mounted else {
+            if currentImageKind == .adf,
+               let rawData = try? Data(contentsOf: fileURL),
+               XCopyAnalyzer.detectGeometry(byteCount: rawData.count).isStandardSize {
+                let report = XCopyAnalyzer.analyzeDisk(data: rawData, url: fileURL)
+                if !report.isDOS {
+                    let rawBoot = Data(rawData.prefix(1024))
+                    let activeTracks = report.ndosTrackCount + report.okTrackCount
+                    ndosReport = report
+                    ndosRawBootBlock = rawBoot
+                    ndosBootStrings = XCopyAnalyzer.extractBootblockStrings(from: rawBoot)
+                    isReadOnly = true
+                    isFloppyDisk = true
+                    partitions = []
+                    activePartitionIndex = 0
+                    currentPath = []
+                    filesystemType = report.filesystemLabel
+                    isBootable = report.isBootable
+                    volumeLabel = report.isCustomTrackloader ? "Custom Trackloader" : "NDOS Disk"
+                    currentVolumeName = volumeLabel
+                    creationDateString = "N/A"
+                    diskSizeString = report.geometry.isHD ? "1.76 MB (HD)" : "880 KB (DD)"
+                    usedSizeString = "\(activeTracks) / \(report.geometry.totalTracks) tracks"
+                    freeSizeString = "\(report.emptyTrackCount) empty tracks"
+                    percentFullString = String(format: "%.1f%%", Double(activeTracks) / Double(report.geometry.totalTracks) * 100.0)
+                    bootBlockType = report.isCustomTrackloader ? "Custom Trackloader (DOS\\0)" : "Non-DOS Bootblock"
+                    log("ADFService.openADF: Opened as read-only \(report.filesystemLabel) disk image.")
+                    return true
+                }
+            }
             releaseSecurityScopedAccess()
             log("ADFService.openADF: Mount failed in both read-write and read-only modes.")
             return false

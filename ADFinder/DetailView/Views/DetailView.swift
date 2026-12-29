@@ -223,6 +223,7 @@ struct DetailView: View {
             settings: { activeSheet = .settings },
             showConsole: { openWindow(id: "console-window") },
             showComparator: { openWindow(id: "compare-window") },
+            showXCopy: { openWindow(id: "xcopy-window") },
             diskDump: {
                 guard let url = selectedFile else { return }
                 isLoadingFileContent = true
@@ -361,7 +362,7 @@ struct DetailView: View {
             onCompletion: handleFileImport
         )
         .focusedSceneValue(\.amigaActions, detailActions)
-        .focusedSceneValue(\.isFileOpen, selectedFile != nil)
+        .focusedSceneValue(\.isFileOpen, selectedFile != nil && !adfService.isNDOSDisk)
         .focusedSceneValue(\.isEntrySelected, !selectedEntryIDs.isEmpty)
         .onChange(of: currentEntries) { _, _ in updateSortedEntries() }
         .onChange(of: sortOrder) { _, _ in updateSortedEntries() }
@@ -378,6 +379,25 @@ struct DetailView: View {
         VStack {
             if selectedFile == nil {
                 WelcomeView()
+            } else if let ndosReport = adfService.ndosReport {
+                NDOSDiskView(
+                    report: ndosReport,
+                    bootStrings: adfService.ndosBootStrings,
+                    onInspectInXCopy: {
+                        XCopyActiveDiskBridge.shared.pendingAutoLoadURL = selectedFile
+                        openWindow(id: "xcopy-window")
+                    },
+                    onViewBootblockHex: {
+                        if let rawBB = adfService.readRawBootBlock() {
+                            activeSheet = .hexViewer(
+                                fileName: "\(selectedFile?.lastPathComponent ?? "Disk") — Bootblock",
+                                data: rawBB
+                            )
+                        }
+                    },
+                    onDiskDump: detailActions.diskDump,
+                    onOpenWithEmulator: openWithEmulator
+                )
             } else {
                 FileListView(
                     selectedEntryIDs: customSelectionBinding,
@@ -441,6 +461,7 @@ struct DetailView: View {
                 selectedFile: $selectedFile,
                 sortOrder: $sortOrder,
                 selectedEntry: selectedEntries.first,
+                isDOSFilesystem: !adfService.isNDOSDisk,
                 actions: detailActions
             )
         }
@@ -468,6 +489,7 @@ struct DetailView: View {
             searchText = ""
             searchMatches = []
             if let newFile = newValue {
+                XCopyActiveDiskBridge.shared.activeADFURL = (newFile.pathExtension.lowercased() == "adf") ? newFile : nil
                 if alreadyMountedTempURL == newFile {
                     alreadyMountedTempURL = nil
                     loadDirectoryContents()
@@ -475,6 +497,7 @@ struct DetailView: View {
                     processDroppedURL(newFile)
                 }
             } else {
+                XCopyActiveDiskBridge.shared.activeADFURL = nil
                 adfService.closeADF()
                 currentEntries = []
                 sortedEntries = []

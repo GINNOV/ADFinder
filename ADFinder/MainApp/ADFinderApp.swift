@@ -115,6 +115,11 @@ struct ADFinderApp: App {
                     openWindow(id: "compare-window")
                 }
                 .keyboardShortcut("d", modifiers: [.command, .shift])
+
+                Button("Show X-Copy Pro") {
+                    openWindow(id: "xcopy-window")
+                }
+                .keyboardShortcut("x", modifiers: [.command, .shift])
             }
         }
 
@@ -130,6 +135,10 @@ struct ADFinderApp: App {
 
         Window("ADF Disk Comparator", id: "compare-window") {
             ADFCompareView()
+        }
+
+        Window("X-Copy Pro", id: "xcopy-window") {
+            XCopyView()
         }
     }
 }
