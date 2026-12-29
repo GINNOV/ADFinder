@@ -1,73 +1,26 @@
 # ADFinder
 
-ADFinder is a native macOS manager for Amiga ADF and HDF disk images. It uses
-ADFlib for filesystem access and provides a Finder-like interface for creating,
-inspecting, modifying, comparing, and reporting disk images.
+Native macOS Finder-style manager for Amiga ADF and HDF disk images — browse, create, edit, compare, and inspect disks with ease.
 
-## Availability and requirements
+[![Download Latest Release](https://img.shields.io/github/v/release/GINNOV/ADFinder?label=Download%20Latest%20Release&style=for-the-badge&color=2ea043)](https://github.com/GINNOV/ADFinder/releases/latest) [![Changelog](https://img.shields.io/badge/Changelog-What's%20New-0969da?style=for-the-badge)](CHANGELOG.md)
 
-ADFinder requires macOS 15 or later. Supported release architectures are Apple
-silicon and Intel, but both must pass their hosted native Xcode jobs for the
-exact candidate. Public downloads and the Sparkle enclosure are currently
-disabled: the older tracked package did not contain the notices, provenance,
-approved license receipt, pinned build inputs, and complete corresponding
-source now required by the distribution contract. No replacement URL or
-version is claimed until compliant bytes exist.
+![ADFinder main window](docs/screenshot.png)
 
-## Dependency and local build
+## Install
 
-ADFinder and send2adf consume the same immutable manifest at
-`build-support/adflib/ADFlibDependency.cmake`. ADFinder's build phase
-derives an architecture-qualified private static library from the verified
-source root and embeds byte-for-byte identity, transport, and provenance
-records. The project contains no vendored headers, archive, system-prefix
-fallback, or second ADFlib version.
+Requires **macOS 15 or later**. Download the latest Apple silicon or Intel DMG from [Releases](https://github.com/GINNOV/ADFinder/releases/latest) and drag **ADFinder** into **Applications**.
 
-Before Xcode, stage the manifest identity with
-`build-support/adflib/stage_adflib.py --connected --artifacts <absolute-cache> --print-source-root`
-and resolve the pinned Sparkle closure with
-`distribution/resolve_swift_packages.py --project ADFinder.xcodeproj
---artifacts <absolute-cache> --print-source-packages-path`. Pass those returned
-paths as `ADFLIB_VERIFIED_SOURCE_ROOT` and
-`-clonedSourcePackagesDirPath`, add `-disableAutomaticPackageResolution`, and
-build only on a supported architecture.
+Because the app is not notarized with Apple, macOS may block the first launch — remove quarantine with `xattr -rc "/Applications/ADFinder.app"` or drag it onto [Sentinel](https://github.com/alienator88/Sentinel) (**Unquarantine** only, not self-sign). Once installed, updates are built in via **ADFinder → Check for Updates…**.
 
-This machine's real app build is blocked by the installed Xcode 26.6 host. A
-standalone derived ADFlib/lifecycle/package fixture may be used for local
-contract verification, but it is not an ADFinder app-build result. Hosted
-macOS arm64 and x86_64 Xcode test and Release-build legs remain required.
-See [the shared dependency guide](distribution/docs/build_adflib.md).
+## Want to build or tweak the code yourself?
 
-<!-- documented-command -->
-```bash
-python3 distribution/resolve_swift_packages.py --help
+Give this to your coding agent to get ADFinder built and running locally if you want to massage the code yourself:
+
+```text
+Clone https://github.com/GINNOV/ADFinder, follow distribution/docs/build_adflib.md to stage the pinned ADFlib source (build-support/adflib/stage_adflib.py) and Swift packages (distribution/resolve_swift_packages.py), build and run ADFinder.xcodeproj on macOS 15+, and let me know when it's ready to edit.
 ```
 
-## Distribution
+## Links & License
 
-`distribution/build_and_package.sh` accepts `--project`, `--scheme`,
-`--configuration Debug|Release`, `--output`, and `--include-source`. It requires
-the verified ADFlib source and offline SwiftPM closure. Generated apps,
-archives, DMGs, ZIPs, derived data, and source bundles belong in `.artifacts`
-or another ignored output directory, never in `ADFinder/build` or the source
-tree.
-
-Local output is unsigned and is never publishable by itself. A public release
-requires the exact hosted builds, signing and notarization policy, Sparkle
-signature, package license inventory, approved legal receipt, complete
-corresponding source including the offline package closure, reproducible
-provenance, appcast validation, and protected publication approval. Packaging
-must finish before any appcast item or download link is added. See the
-[distribution runbook](distribution/docs/README_build_and_package.md).
-
-The ADFinder source is MIT-licensed where applicable. Its statically linked
-ADFlib distribution follows the repository's conservative
-`GPL-2.0-or-later` packaging policy. Publication fails closed when approval or
-source material is incomplete.
-
-## Project links
-
-- [Release history](CHANGELOG.md)
-- [Product page](https://ginnov.github.io/littlethings/amiga/index.html)
-- [Screenshots](https://ginnov.github.io/littlethings/amiga/adfinder_learnmore.html)
-- [Source repository](https://github.com/GINNOV/ADFinder)
+- [More screenshots & info](https://ginnov.github.io/littlethings/amiga/adfinder_learnmore.html) · [CHANGELOG.md](CHANGELOG.md) · [Releases](https://github.com/GINNOV/ADFinder/releases/latest)
+- License: [LICENSE](LICENSE) (MIT source; `GPL-2.0-or-later` for distributed builds statically linked with ADFlib)
