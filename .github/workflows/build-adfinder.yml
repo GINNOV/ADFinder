@@ -9,6 +9,7 @@ on:
       - 'ADFinderTests/**'
       - 'distribution/**'
       - 'build-support/**'
+      - 'CHANGELOG.md'
       - 'LICENSE'
       - '.github/workflows/build-adfinder.yml'
   workflow_dispatch:

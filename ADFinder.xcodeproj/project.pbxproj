@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		AC5FA94D2E4BBE7F00823F5D /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AC5FA94C2E4BBE7F00823F5D /* Sparkle */; };
+		B40000022F00000000000002 /* CHANGELOG.md in Resources */ = {isa = PBXBuildFile; fileRef = B40000012F00000000000001 /* CHANGELOG.md */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -26,6 +27,7 @@
 		AC779D402DE101C300210E27 /* ADFinder.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ADFinder.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AC779D712DE1039800210E27 /* ADFinder-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; name = "ADFinder-Bridging-Header.h"; path = "ADFinder/ADFinder-Bridging-Header.h"; sourceTree = "<group>"; };
 		B20000012F00000000000001 /* ADFinderTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ADFinderTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B40000012F00000000000001 /* CHANGELOG.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CHANGELOG.md; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -87,6 +89,7 @@
 			isa = PBXGroup;
 			children = (
 				AC779D712DE1039800210E27 /* ADFinder-Bridging-Header.h */,
+				B40000012F00000000000001 /* CHANGELOG.md */,
 				AC779D422DE101C300210E27 /* ADFinder */,
 				B20000032F00000000000003 /* ADFinderTests */,
 				AC779D412DE101C300210E27 /* Products */,
@@ -199,6 +202,7 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B40000022F00000000000002 /* CHANGELOG.md in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
