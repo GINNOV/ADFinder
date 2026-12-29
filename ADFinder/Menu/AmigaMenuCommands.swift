@@ -76,6 +76,9 @@ struct AmigaMenuCommands: Commands {
                 Button("View as Text", action: actions.viewAsText)
                     .disabled(!isEntrySelected)
 
+                Button("Edit in PixDeluxe", action: actions.editInPixDeluxe)
+                    .disabled(!isEntrySelected)
+
                 Button("Export Item...", action: actions.export)
                     .disabled(!isEntrySelected)
 

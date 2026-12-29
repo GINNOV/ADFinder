@@ -73,6 +73,42 @@ extension DetailView {
         QLPreviewPanel.shared().makeKeyAndOrderFront(nil)
     }
 
+    func editInPixDeluxe(entry: AmigaEntry) {
+        guard entry.type == .file else { return }
+        guard let diskURL = selectedFile else {
+            showAlert(message: "No disk image is currently open.")
+            return
+        }
+        guard let fileData = adfService.readFileContent(entry: entry) else {
+            showAlert(message: "Could not read data for \(entry.name).")
+            return
+        }
+
+        let pathSnapshot = adfService.currentPath
+        let isWritable = !adfService.isNDOSDisk && (entry.protectionBits & ACCMASK_W_SWIFT) == 0
+
+        pixDeluxeBridge.openForEditing(
+            entry: entry,
+            data: fileData,
+            diskURL: diskURL,
+            path: pathSnapshot,
+            isWritable: isWritable,
+            onSaveBack: { updatedData in
+                guard selectedFile == diskURL else {
+                    return "Disk image changed before edits to '\(entry.name)' could be saved back."
+                }
+                return adfService.writeFileData(entry: entry, path: pathSnapshot, data: updatedData)
+            },
+            onSynced: { name in
+                adfService.log("Synced PixDeluxe edits back to '\(name)'.")
+                loadDirectoryContents()
+            },
+            onError: { message in
+                showAlert(message: message)
+            }
+        )
+    }
+
     func handleMoveToParent(sourceEntryIDs: Set<AmigaEntry.ID>) {
         var errors: [String] = []
         for id in sourceEntryIDs {
@@ -608,70 +644,5 @@ extension DetailView {
     func presentConfirmation(config: ConfirmationConfig) {
         self.forceFlag = false
         self.activeSheet = .confirmation(config)
-    }
-}
-
-private enum QuickLookPreviewNaming {
-    private static let knownExtensions: Set<String> = [
-        "mod", "s3m", "xm", "it", "med", "okt", "mtm", "669", "dsm", "far", "ptm", "ult",
-        "amf", "ams", "dbm", "dmf", "imf", "j2b", "mdl", "mo3", "psm", "stm", "stx", "umx",
-        "8svx", "svx", "wav", "aiff", "aif", "mp3", "m4a",
-    ]
-
-    private static let amigaPrefixTags: Set<String> = [
-        "mod", "med", "okt", "s3m", "xm", "it", "mtm", "669", "dsm", "far", "ptm", "ult",
-        "amf", "ams", "dbm", "dmf", "imf", "j2b", "mdl", "mo3", "psm", "stm", "stx", "umx",
-    ]
-
-    private static let proTrackerTags: Set<String> = [
-        "M.K.", "M!K!", "FLT4", "4CHN", "6CHN", "8CHN", "CD81", "OKTA",
-    ]
-
-    static func resolvedFilename(for entryName: String, data: Data) -> String {
-        let ext = (entryName as NSString).pathExtension.lowercased()
-        if !ext.isEmpty, knownExtensions.contains(ext) {
-            return entryName
-        }
-
-        if let dotIndex = entryName.firstIndex(of: ".") {
-            let prefix = String(entryName[..<dotIndex]).lowercased()
-            let remainder = String(entryName[entryName.index(after: dotIndex)...])
-            if !remainder.isEmpty, amigaPrefixTags.contains(prefix) {
-                return "\(remainder).\(prefix)"
-            }
-        }
-
-        if asciiTag(data, at: 0) == "FORM" && asciiTag(data, at: 8) == "8SVX" {
-            return "\(entryName).8svx"
-        }
-        if data.count >= 1_084 && proTrackerTags.contains(asciiTag(data, at: 1_080)) {
-            return "\(entryName).mod"
-        }
-        if data.count >= 4 {
-            let tag = asciiTag(data, at: 0)
-            if tag == "MMD0" || tag == "MMD1" || tag == "MMD2" || tag == "MMD3" {
-                return "\(entryName).med"
-            }
-            if tag == "IMPM" {
-                return "\(entryName).it"
-            }
-        }
-        if data.count >= 16,
-           let xmPrefix = String(bytes: data.prefix(16), encoding: .ascii),
-           xmPrefix == "Extended Module:" {
-            return "\(entryName).xm"
-        }
-        if data.count >= 48 && asciiTag(data, at: 44) == "SCRM" {
-            return "\(entryName).s3m"
-        }
-
-        return entryName
-    }
-
-    private static func asciiTag(_ data: Data, at offset: Int) -> String {
-        guard offset >= 0, offset + 4 <= data.count else { return "" }
-        let start = data.index(data.startIndex, offsetBy: offset)
-        let end = data.index(start, offsetBy: 4)
-        return String(bytes: data[start..<end], encoding: .ascii) ?? ""
     }
 }

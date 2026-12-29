@@ -94,6 +94,7 @@ struct DetailView: View {
     @State var showingFileExporter = false
     @State var adfDocumentToSave: ADFDocument?
     @State var quickLookHelper = QuickLookHelper()
+    @State var pixDeluxeBridge = PixDeluxeBridge()
 
     // MARK: - Computed Properties
     var selectedEntries: [AmigaEntry] {
@@ -192,6 +193,13 @@ struct DetailView: View {
                     viewTextContent(entry)
                 } else {
                     showAlert(message: "Please select exactly one file to view as text.")
+                }
+            },
+            editInPixDeluxe: {
+                if selectedEntries.count == 1, let entry = selectedEntries.first {
+                    editInPixDeluxe(entry: entry)
+                } else {
+                    showAlert(message: "Please select exactly one IFF image to edit in PixDeluxe.")
                 }
             },
             quickLook: triggerQuickLookForSelection,
@@ -416,6 +424,7 @@ struct DetailView: View {
                     showInfoAlert: showInfoAlert,
                     viewFileContent: viewFileContent,
                     viewAsText: viewTextContent,
+                    editInPixDeluxe: editInPixDeluxe,
                     quickLookAction: triggerQuickLookForSelection,
                     handleMove: handleMove,
                     handleMoveToParent: handleMoveToParent,
@@ -486,6 +495,7 @@ struct DetailView: View {
             }
         }
         .onChange(of: selectedFile) { _, newValue in
+            pixDeluxeBridge.cancelAllSessions()
             searchText = ""
             searchMatches = []
             if let newFile = newValue {
@@ -504,6 +514,9 @@ struct DetailView: View {
                 entryLookup = [:]
                 selectedEntryIDs = []
             }
+        }
+        .onDisappear {
+            pixDeluxeBridge.cancelAllSessions()
         }
     }
 

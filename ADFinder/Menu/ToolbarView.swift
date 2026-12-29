@@ -31,6 +31,7 @@ struct DetailToolbar: ToolbarContent {
         let setPermissions: () -> Void
         let viewContent: () -> Void
         let viewAsText: () -> Void
+        let editInPixDeluxe: () -> Void
         let quickLook: () -> Void
         let export: () -> Void
         let extractEntireDisk: () -> Void
@@ -110,6 +111,11 @@ struct DetailToolbar: ToolbarContent {
                     
                     Button(action: actions.viewAsText) {
                         Label("Text Editor", systemImage: "text.quote")
+                    }
+                    .disabled(selectedEntry?.type != .file)
+
+                    Button(action: actions.editInPixDeluxe) {
+                        Label("Edit in PixDeluxe", systemImage: "paintbrush.pointed")
                     }
                     .disabled(selectedEntry?.type != .file)
                 } label: {

@@ -463,6 +463,36 @@ extension ADFService {
         return nil
     }
 
+    func writeFileData(entry: AmigaEntry, path: [String], data: Data) -> String? {
+        guard entry.type == .file else { return "Invalid entry." }
+
+        if (entry.protectionBits & ACCMASK_W_SWIFT) != 0 {
+            let errorMessage = "File '\(entry.name)' is (Amiga) write-protected. Cannot save changes."
+            log("ADFService: \(errorMessage)")
+            return errorMessage
+        }
+
+        let error: String? = ADFLibSync.withLock {
+            guard let vol = volumeBox.volume else { return "Volume not mounted." }
+            return Self.writeOrOverwriteFileLocked(
+                vol: vol,
+                path: path,
+                amigaPath: entry.name,
+                newData: data,
+                existingEntry: entry,
+                preserveExistingMetadata: true
+            )
+        }
+
+        if let error {
+            log("ADFService: writeFileData failed for '\(entry.name)': \(error)")
+            return error
+        }
+        log("ADFService: Successfully wrote \(data.count) bytes to '\(entry.name)'.")
+        populateDiskInfo()
+        return nil
+    }
+
     func addFile(from url: URL) -> String? {
         let pathSnapshot = currentPath
         let error = Self.addFileLockedOnCurrentThread(box: volumeBox, path: pathSnapshot, from: url)

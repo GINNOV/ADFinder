@@ -32,7 +32,8 @@ All notable changes to ADFinder are documented here.
   app bundle and rebuilt **What's New** with an interactive chronological
   release timeline (larger milestone dots for major/minor releases, keyboard
   arrow stepping, and Markdown release notes).
-- Expanded `ADFinderTests` to 54 tests verified under Address Sanitizer.
+- **PixDeluxe Integration:** Added `FORM/ILBM` and `FORM/PBM ` magic-byte sniffing and `iff`/`ilbm`/`lbm`/`pbm` prefix/extension resolution for Quick Look previews of extensionless Amiga images, plus **Edit in PixDeluxe** (context menu, toolbar **View As**, and **Amiga** menu) with automatic binary save-back into the open ADF/HDF while preserving filenotes, protection bits, and write-protection guards.
+- Expanded `ADFinderTests` to 57 tests verified under Address Sanitizer.
 
 ## 1.3.1 — 2026-12-29
 

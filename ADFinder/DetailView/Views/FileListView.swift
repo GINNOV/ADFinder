@@ -42,6 +42,7 @@ struct FileListView: View {
     let showInfoAlert: (AmigaEntry) -> Void
     let viewFileContent: (AmigaEntry) -> Void
     let viewAsText: (AmigaEntry) -> Void
+    let editInPixDeluxe: (AmigaEntry) -> Void
     let quickLookAction: () -> Void
     let handleMove: (Set<AmigaEntry.ID>, AmigaEntry) -> Void
     let handleMoveToParent: (Set<AmigaEntry.ID>) -> Void
@@ -402,6 +403,7 @@ struct FileListView: View {
         if entry.type == .file {
             Button("View as Hex") { viewFileContent(entry) }
             Button("Edit as Text") { viewAsText(entry) }
+            Button("Edit in PixDeluxe") { editInPixDeluxe(entry) }
         }
         Divider()
         Button("New Text File…") { newTextFileAction() }
